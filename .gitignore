@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+*.pfx
+.venv/
+__pycache__/
+node_modules/
+bin/
+obj/
+build/
+dist/
+*.log
