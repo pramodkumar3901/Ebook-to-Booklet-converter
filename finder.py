@@ -45,7 +45,7 @@ class Choice:
     @property
     def space(self):
         """Pages needed per letter of text, up to a factor that depends on the book."""
-        lines = (cell(self.layout)[1] - (2 * self.margin + 3) * MM) / self.leading
+        lines = (cell(self.layout)[1] - (self.margin + max(self.margin, 8)) * MM) / self.leading
         return (1 / self.letters + 0.5 / PARAGRAPH) / lines
 
     @property

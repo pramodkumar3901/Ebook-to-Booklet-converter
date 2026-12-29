@@ -121,6 +121,8 @@ class Theme:
                           SURFACE, (14, 7))
         self.button_style("DeskAccent.TButton", ("#2a8a9d", None), ("#3399ad", None), (ACCENT, None), ("#2a8a9d", None), "#ffffff", FAINT,
                           DESK, (18, 9), focus=ON_DESK, font=(self.strong_font, 10))
+        self.button_style("DeskLarge.TButton", (DESK_RAISED, None), (DESK_HOVER, None), (DESK_LINE, None), (DESK_RAISED, None), ON_DESK, "#5d6e77",
+                          DESK, (18, 9), focus=ON_DESK, font=(self.strong_font, 10))
         self.button_style("Accent.TButton", (ACCENT, None), (ACCENT_HOVER, None), (ACCENT_DOWN, None), ("#d5dadb", None), "#ffffff", "#8b979c",
                           SURFACE, (14, 7), focus=ACCENT_DOWN, font=(self.strong_font, 9))
         self.button_style("Save.TButton", (ACCENT, None), (ACCENT_HOVER, None), (ACCENT_DOWN, None), ("#d5dadb", None), "#ffffff", "#8b979c",

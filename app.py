@@ -22,7 +22,7 @@ from fit_dialog import FitDialog, as_choice
 from layout_guide import LayoutGuide
 from removed_strip import RemovedStrip
 from theme import (CUT, DESK, DESK_RAISED, FOLD, INK, LINE, ON_DESK, ON_DESK_MUTED, SURFACE, Popup, Theme, blend, dress, rgb)
-from trim import sections, suggested
+from trim import EXTRA, sections, suggested
 
 APP = "Book Printer"
 CONFIG = Path(os.environ.get("A5PRINT_CONFIG")
@@ -167,6 +167,7 @@ class App:
         self.slots = []  # (left, top, right, bottom, page) of the pages in the preview
         self.hovered, self.pills = None, {}
         self.sections, self.kept = [], []  # of the open book; kept: suggested sections that are printed after all
+        self.peek = None  # the left-out page that is shown in large
         self.cover_of = None
         self.tmp = Path(tempfile.mkdtemp(prefix="a5print-"))
         self.cache = {}  # conversion key -> open document with the book pages
@@ -517,13 +518,13 @@ class App:
         small(inner, "plus", lambda: self.set_zoom(self.zoom * 1.25))
         box, inner = tray()
         box.pack(side="right")
-        self.back_button = small(inner, "left", lambda: self.go(self.position - 1))
+        self.back_button = small(inner, "left", lambda: self.go(self.at() - 1))
         self.goto = ttk.Entry(inner, width=4, justify="center", style="Desk.TEntry", font=(theme.strong_font, 9))
         self.goto.pack(side="left", padx=(p(2), p(6)))
         self.goto.bind("<Return>", self.goto_typed)
         self.place_label = ttk.Label(inner, style="Raised.TLabel", width=12)
         self.place_label.pack(side="left")
-        self.next_button = small(inner, "right", lambda: self.go(self.position + 1))
+        self.next_button = small(inner, "right", lambda: self.go(self.at() + 1))
         ttk.Frame(main, style="DeskLine.TFrame", height=1).pack(fill="x")
 
         foot = ttk.Frame(main, style="Desk.TFrame", padding=(p(18), p(10), p(14), p(10)), height=p(46))
@@ -553,6 +554,8 @@ class App:
         self.canvas = tk.Canvas(holder, bg=DESK, highlightthickness=0)
         self.canvas.grid(sticky="nsew")
         self.start_button = ttk.Button(self.canvas, text="Choose a book", style="DeskAccent.TButton", command=self.choose_book)
+        self.restore_look = ttk.Button(self.canvas, text="Put back", style="DeskAccent.TButton", command=self.put_shown_back)
+        self.close_look = ttk.Button(self.canvas, text="Close", style="DeskLarge.TButton", command=lambda: self.look(None))
         self.start_picture = None
         self.scrollbars = down, across = (ttk.Scrollbar(holder, command=self.canvas.yview, style="Desk.TScrollbar"),
                                           ttk.Scrollbar(holder, orient="horizontal", command=self.canvas.xview, style="Desk.TScrollbar"))
@@ -584,12 +587,13 @@ class App:
         key("<Control-Key-0>", lambda: self.set_zoom(1))
         key("<F5>", self.convert)
         key("<Control-z>", self.put_last_back)
-        key("<Next>", lambda: self.go(self.position + 1))
-        key("<Prior>", lambda: self.go(self.position - 1))
-        move("<Right>", lambda: self.position + 1)
-        move("<Left>", lambda: self.position - 1)
+        key("<Next>", lambda: self.go(self.at() + 1))
+        key("<Prior>", lambda: self.go(self.at() - 1))
+        key("<Escape>", lambda: self.peek is not None and self.look(None))
+        move("<Right>", lambda: self.at() + 1)
+        move("<Left>", lambda: self.at() - 1)
         move("<Home>", lambda: 0)
-        move("<End>", lambda: len(self.items()) - 1)
+        move("<End>", lambda: len(self.items() if self.peek is None else self.left_out()) - 1)
 
     # ---- settings --------------------------------------------------------------
 
@@ -811,7 +815,7 @@ class App:
             messagebox.showerror(APP, f"This book is no longer there:\n{path}", parent=self.root)
             return
         self.stop_job()
-        self.book, self.pages, self.pages_key = path, None, None
+        self.book, self.pages, self.pages_key, self.peek = path, None, None, None
         self.position, self.pending_save, self.backs = 0, None, None
         self.removed = list(self.all_removed.get(str(path), ()))
         self.sections = sections(path) if path.suffix.lower() == ".epub" else []
@@ -917,7 +921,7 @@ class App:
     def show_pages(self, key, pages):
         before = len(self.items())
         self.keep(key, pages)
-        self.pages, self.pages_key = pages, key
+        self.pages, self.pages_key, self.peek = pages, key, None
         missing = len(self.removed) - len(pages.removed)
         if before > 1:  # stay at about the same place in the book
             self.position = round(self.position / (before - 1) * (len(self.items()) - 1))
@@ -1009,6 +1013,9 @@ class App:
             canvas.config(scrollregion=(0, 0, width, height))
             self.draw_start(width, height)
             return
+        if self.peek is not None:
+            self.draw_look(width, height)
+            return
         self.position = max(0, min(self.position, len(items) - 1))
         shown = items[self.position]
         sheets = self.view.get() == "sheets"
@@ -1052,9 +1059,7 @@ class App:
             left, right = x, x + w
             if not sheets and layout != "spread":  # no paper beside the first and last page
                 left, right = (x + w / 2 if pair[0] is None else x), (x + w / 2 if pair[1] is None else right)
-            for i, share in enumerate((.12, .28, .5, .75)):  # a soft shadow
-                spread = p(7 - 2 * i)
-                canvas.create_rectangle(left - spread, y - spread + p(3), right + spread, y + h + spread + p(3), fill=blend(DESK, "#0f171b", share), outline="")
+            self.shadow(left, y, right, y + h)
             canvas.create_image(x, y, image=image, anchor="nw")
             for slot, number in enumerate(pair):
                 if number is not None:
@@ -1082,18 +1087,86 @@ class App:
                 y += h + pad
         canvas.config(scrollregion=(0, 0, max(width, total_w), max(height, total)))
         if sheets:
-            word, now, end = "Sheet", self.position + 1, len(items)
+            word, now, end = "sheets", self.position + 1, len(items)
         else:
-            word, now, end = "Page", next(i for i in reversed(shown[0]) if i is not None) + 1, last
+            word, now, end = "pages", next(i for i in reversed(shown[0]) if i is not None) + 1, last
+        self.show_place(now, f"of {end} {word}", self.position, len(items))
+
+    def left_out(self):
+        """Every page in the strip on the left, from top to bottom."""
+        pages = self.pages
+        return [*reversed(pages.removed), *(i for e in pages.extras if e.href not in pages.kept for i in e.pages)]
+
+    def look(self, real):
+        """Show a page that is left out in large; None returns to the sheets."""
+        self.peek = real
+        self.canvas.xview_moveto(0)
+        self.canvas.yview_moveto(0)
+        self.canvas.focus_set()
+        self.refresh()
+        self.draw()
+
+    def put_shown_back(self):
+        """Put back the page that is shown in large, and go to its new place."""
+        real, extra = self.peek, self.pages.extra_of(self.peek)
+        if extra and extra.href not in self.pages.kept:
+            self.keep_extras([*self.pages.kept, extra.href])
+        else:
+            self.put_back(real)
+        if self.peek is None and real in self.pages.order:
+            number = self.pages.order.index(real)
+            self.go(next(i for i, item in enumerate(self.items()) if any(number in side for side in item)))
+
+    def draw_look(self, width, height):
+        canvas, p, page, extra = self.canvas, self.px, self.pages.doc[self.peek], self.pages.extra_of(self.peek)
+        everything = self.left_out()
+        pad, top = p(26), p(70)
+        scale = min((width - 2 * pad) / page.rect.width, (height - top - pad) / page.rect.height) * self.zoom
+        scale = max(0.1, scale)
+        w, h = page.rect.width * scale, page.rect.height * scale
+        x = max(pad, (width - w) / 2)
+        title, note = "Removed page", "Not printed"
+        if extra and extra.href not in self.pages.kept:
+            title = EXTRA[extra.kind]
+            if len(extra.pages) > 1:
+                note = f"Page {extra.pages.index(self.peek) + 1} of {len(extra.pages)}. Put back returns all of them"
+        canvas.create_text(pad, p(25), anchor="w", text=title, fill=ON_DESK, font=(self.theme.strong_font, 11))
+        canvas.create_text(pad, p(45), anchor="w", text=note, fill=ON_DESK_MUTED, font=(self.theme.text_font, 9))
+        canvas.create_window(width - pad, p(35), anchor="e", window=self.close_look)
+        canvas.create_window(width - pad - self.close_look.winfo_reqwidth() - p(8), p(35), anchor="e", window=self.restore_look)
+        self.shadow(x, top, x + w, top + h)
+        self.images.append(tk.PhotoImage(data=page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).tobytes("ppm")))
+        canvas.create_image(x, top, image=self.images[-1], anchor="nw")
+        canvas.config(scrollregion=(0, 0, max(width, w + 2 * pad), max(height, top + h + pad)))
+        self.show_place(everything.index(self.peek) + 1, f"of {len(everything)} left out", self.at(), len(everything))
+
+    def shadow(self, left, top, right, bottom):
+        for i, share in enumerate((.12, .28, .5, .75)):
+            spread, down = self.px(7 - 2 * i), self.px(3)
+            self.canvas.create_rectangle(left - spread, top - spread + down, right + spread, bottom + spread + down,
+                                         fill=blend(DESK, "#0f171b", share), outline="")
+
+    def show_place(self, now, text, position, count):
+        """The page number and arrows above the preview."""
         self.zoom_button.config(text="Fit" if self.zoom == 1 else f"{self.zoom * 100:.0f}%")
-        self.place_label.config(text=f"of {end} {'sheets' if word == 'Sheet' else 'pages'}")
+        self.place_label.config(text=text)
         if self.root.focus_get() is not self.goto:
             self.goto.delete(0, "end")
             self.goto.insert(0, now)
-        self.back_button.state(["!disabled" if self.position else "disabled"])
-        self.next_button.state(["!disabled" if self.position < len(items) - 1 else "disabled"])
+        self.back_button.state(["!disabled" if position else "disabled"])
+        self.next_button.state(["!disabled" if position < count - 1 else "disabled"])
+
+    def at(self):
+        """Where the arrows are: among the left-out pages while one is shown in large, else among the sheets."""
+        return self.position if self.peek is None else self.left_out().index(self.peek)
 
     def go(self, position):
+        if self.peek is not None:
+            pages = self.left_out()
+            real = pages[max(0, min(position, len(pages) - 1))]
+            if real != self.peek:
+                self.look(real)
+            return
         items = self.items()
         if items:
             position = max(0, min(position, len(items) - 1))
@@ -1108,13 +1181,13 @@ class App:
         self.canvas.focus_set()
         if text.isdigit() and self.pages is not None:
             number = int(text) - 1
-            if self.view.get() == "book":
+            if self.view.get() == "book" and self.peek is None:
                 number = next((i for i, item in enumerate(self.items()) if number in item[0]), len(self.items()) - 1)
             self.go(number)
         self.draw()
 
     def view_changed(self):
-        self.position = 0
+        self.position, self.peek = 0, None
         self.refresh()
         self.draw()
 
@@ -1128,7 +1201,7 @@ class App:
         step = -1 if event.delta > 0 else 1
         top, bottom = self.canvas.yview()
         if (step < 0 and top <= 0) or (step > 0 and bottom >= 1):
-            self.go(self.position + step)
+            self.go(self.at() + step)
         else:
             self.canvas.yview_scroll(step * 2, "units")
 
@@ -1191,6 +1264,8 @@ class App:
             self.refresh("The last page cannot be removed.")
             return
         # Names of pages that this conversion does not have stay, for when the old settings return.
+        if self.peek not in self.left_out():
+            self.peek = None
         put_back = {pages.name(i) for i in before - set(removed)}
         known = {pages.name(i) for i in removed}
         self.removed = [n for n in self.removed if n not in put_back and n not in known] + [pages.name(i) for i in pages.removed]
@@ -1382,7 +1457,7 @@ class App:
         if self.backs and not busy:
             self.backs_button.pack(side="right")
         self.save_button.config(text="Save 2 PDFs" if self.by_hand() else "Save PDF")
-        shown = self.is_current() and s["layout"] != "spread" and self.view.get() == "sheets" and not busy
+        shown = self.is_current() and s["layout"] != "spread" and self.view.get() == "sheets" and not busy and self.peek is None
         for part, wanted in zip(self.legend_parts, (s["layout"] in ("cut", POCKET), folds)):
             part.pack_forget()
             if wanted:

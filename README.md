@@ -56,7 +56,7 @@ The first sheet of each booklet has a black mark and its number on the fold. Sta
 
 These work on a copy; the book itself is never changed.
 
-- **Suggested**, in the strip left of the preview, holds the sections that are left out: the contents page, copyright page, index, bibliography, credits, "also by" pages and licences. You see the pages themselves. Click one to print it after all; it goes back to its own place at once. Your choice is remembered for each book.
+- **Suggested**, in the strip left of the preview, holds the sections that are left out: the contents page, copyright page, index, bibliography, credits, "also by" pages and licences. You see the pages themselves. Point at one and click **Put back** to print it after all; it goes back to its own place at once. Your choice is remembered for each book.
 - **Join chapters** starts a chapter right below the previous one. Untick it to start each chapter on a new page. Chapters with different style sheets always start on a new page.
 - **Smaller pictures** limits pictures to about a third of the page height, which saves the most in picture books.
 - Empty pages are always removed, and links are printed as plain text.
@@ -65,7 +65,9 @@ Suggestions and joining chapters need an EPUB; other book types are printed whol
 
 ## Remove single pages
 
-Point at a page in the preview and click **Remove page**, or right-click it. The other pages move up and are renumbered, and the sheet count changes with them. Removed pages wait under **Removed** in the strip on the left: click one to put it back in its old place, or press **Ctrl+Z** for the last one.
+Point at a page in the preview and click **Remove page**, or right-click it. The other pages move up and are renumbered, and the sheet count changes with them. Removed pages wait under **Removed** in the strip on the left: point at one and click **Put back** to return it to its old place, or press **Ctrl+Z** for the last one.
+
+The pictures in the strip are small. Click one, or its **Preview** button, to see the page in large. The arrows go through all the pages that are left out; **Put back** returns the page you see, and **Close** or **Esc** goes back to the sheets.
 
 The app remembers this for each book. When you change the text size or margins, the text is divided over the pages differently, so a removed page of text comes back; pages that stay the same, such as a full-page picture, stay removed.
 
@@ -81,15 +83,17 @@ A4 sheets needed for *Crime and Punishment*, with the suggested sections left ou
 
 | Preset | Text | Sheets |
 |---|---|---|
-| A5 Comfortable | 11.25 pt | 116 |
-| A5 Balanced, the default | 9.75 pt | 91 |
-| A5 Paper saver | 9 pt, tight lines | 65 |
-| A6 Comfortable | 9.75 pt | 93 |
-| A6 Balanced | 9 pt | 78 |
-| A6 Compact | 8.25 pt | 59 |
+| A5 Comfortable | 11.25 pt | 115 |
+| A5 Balanced, the default | 9.75 pt | 89 |
+| A5 Paper saver | 9 pt, tight lines | 64 |
+| A6 Comfortable | 9.75 pt | 91 |
+| A6 Balanced | 9 pt | 77 |
+| A6 Compact | 8.25 pt | 58 |
 | A6 Paper saver | 7.5 pt, tight lines | 46 |
-| A5 Cut and bind | 9.75 pt | 91 |
-| A5 Side by side | 9.75 pt | 91 |
+| A5 Cut and bind | 9.75 pt | 89 |
+| A5 Side by side | 9.75 pt | 89 |
+
+Page numbers are small and sit 5 mm from the paper edge, inside the bottom margin. They cost no text space when the margin is 8 mm or more; below that, the bottom margin stays 8 mm. Turn off **Page numbers** to use that last bit too.
 
 Built-in presets keep text at least 5 mm from the paper edge, because most printers cannot print closer than about 4 mm.
 **Save as** keeps your own settings as a preset. Delete one with **⋯ > Delete this preset**.

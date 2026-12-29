@@ -210,7 +210,8 @@ def styles(before):
 
 
 def marked(number, inside):
-    return (f'<span style="position:absolute;font-size:1px;line-height:1px;color:#ffffff;white-space:nowrap">QZX{number:04}XZQ</span>'
+    # Calibre makes it 6 pt, so it must lie behind the text and pictures and be see-through, or it would cut into them.
+    return (f'<span style="position:absolute;z-index:-1;font-size:1px;line-height:1px;color:rgba(255,255,255,0.01);white-space:nowrap">QZX{number:04}XZQ</span>'
             + inside)
 
 

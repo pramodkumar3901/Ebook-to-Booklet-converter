@@ -99,8 +99,8 @@ def find_calibre(custom=""):
 
 
 def bottom_margin(opts):
-    # The page number sits inside the bottom margin, so keep some room for it.
-    return max(opts.margin, min(14, opts.margin + 3)) if opts.page_numbers else opts.margin
+    # The page number sits inside the bottom margin: 5 mm from the edge, 2 mm high, 1 mm free above it.
+    return max(opts.margin, 8) if opts.page_numbers else opts.margin
 
 
 def calibre_command(src, dst, opts, calibre=""):
@@ -320,7 +320,7 @@ def open_converted(path, opts, sections=()):
     if used and used != list(range(len(doc))):
         doc.select(used)
     # Most printers cannot print the outer 4 mm of the paper.
-    return BookPages(doc, max(5 * MM, bottom_margin(opts) * MM / 2 - 1) if opts.page_numbers else None, extras)
+    return BookPages(doc, 5 * MM if opts.page_numbers else None, extras)
 
 
 def booklet_sizes(sheets, group):
@@ -448,9 +448,9 @@ def draw_side(out, pages, slots, gutter=0, size=(HALF, A4_H), marks=(), lines=()
                             (visible.x1 - x) / scale, (visible.y1 - y) / scale)
         sheet.show_pdf_page(visible, doc, order[number] if order else number, clip=clip + (page.x0, page.y0, page.x0, page.y0))
         if number_height is not None and number:  # not on the first page
-            text = str(number + 1)
-            sheet.insert_text((x + (page.width * scale - pymupdf.get_text_length(text, "tiro", 8 * scale)) / 2,
-                               y + (page.height - number_height) * scale), text, fontname="tiro", fontsize=8 * scale)
+            text, points = str(number + 1), 6.5 * scale
+            sheet.insert_text((x + (page.width * scale - pymupdf.get_text_length(text, "helv", points)) / 2,
+                               y + (page.height - number_height) * scale), text, fontname="helv", fontsize=points, color=(.25, .25, .25))
     for line in lines:
         draw_line(sheet, line, size)
     for row, booklet in marks:

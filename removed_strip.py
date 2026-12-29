@@ -1,4 +1,4 @@
-"""The strip left of the preview with every page that is not printed. Click one to put it back."""
+"""The strip left of the preview with every page that is not printed. Point at one to preview it or put it back."""
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,6 +15,7 @@ class RemovedStrip(ttk.Frame):
         super().__init__(parent, style="Desk.TFrame")
         self.theme, self.px, self.app = theme, theme.px, app
         self.pages, self.images, self.shown, self.places, self.lit = None, {}, None, [], None
+        self.pills = {}
         px = self.px
         ttk.Frame(self, style="DeskLine.TFrame", width=1).pack(side="right", fill="y")
         self.bar = ttk.Scrollbar(self, command=lambda *a: self.canvas.yview(*a), style="Desk.TScrollbar")
@@ -91,7 +92,7 @@ class RemovedStrip(ttk.Frame):
         if caption:
             text = canvas.create_text(left, y + px(6), anchor="nw", text=caption, width=w + px(8), fill=ON_DESK_MUTED, font=(self.theme.text_font, 8))
             y = canvas.bbox(text)[3]
-        self.places.append((top, y, (frame, left + w / 2, top + h / 2), action))
+        self.places.append((top, y, (frame, left + w / 2, top + h / 2, pages[0]), action))
         return y + px(14)
 
     def place_at(self, event):
@@ -109,18 +110,20 @@ class RemovedStrip(ttk.Frame):
         canvas.config(cursor="hand2" if place else "")
         self.lit = place
         if place and place[2]:
-            _, x, y = place[2]
-            text = canvas.create_text(x, y, text="Put back", fill="#ffffff", font=(self.theme.strong_font, 9), tags="light")
-            a, b, c, d = canvas.bbox(text)
-            canvas.create_image(x, y, image=self.pill(c - a + px(22), d - b + px(10)), tags="light")
-            canvas.tag_raise(text)
+            _, x, y, _ = place[2]
+            for label, colour, shift in (("Preview", "#22313a", -px(17)), ("Put back", ACCENT, px(17))):
+                tags = "light", label
+                canvas.create_image(x, y + shift, image=self.pill(colour), tags=tags)
+                canvas.create_text(x, y + shift, text=label, fill="#ffffff", font=(self.theme.strong_font, 9), tags=tags)
 
-    def pill(self, width, height):
-        if not hasattr(self, "pill_image"):
-            self.pill_image = self.theme.box(ACCENT, None, radius=99, width=width, height=height)
-        return self.pill_image
+    def pill(self, colour):
+        if colour not in self.pills:
+            self.pills[colour] = self.theme.box(colour, None, radius=99, width=self.px(76), height=self.px(27))
+        return self.pills[colour]
 
     def clicked(self, event):
         place = self.place_at(event)
-        if place:
+        if place and place[2] and "Put back" not in self.canvas.gettags("current"):
+            self.app.look(place[2][3])
+        elif place:
             place[3]()
