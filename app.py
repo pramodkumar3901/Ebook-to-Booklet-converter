@@ -20,6 +20,8 @@ from by_hand import ADVICE, names, save_steps
 from by_hand_dialogs import PrinterDialog
 from fit_dialog import FitDialog, as_choice
 from layout_guide import LayoutGuide
+from notebook import Options, make as make_notebook
+from notebook_panel import NotebookPanel, clean_notebook
 from removed_strip import RemovedStrip
 from theme import (CUT, DESK, DESK_RAISED, FOLD, INK, LINE, ON_DESK, ON_DESK_MUTED, SURFACE, Popup, Theme, blend, dress, rgb)
 from trim import EXTRA, sections, suggested
@@ -72,6 +74,7 @@ DEFAULT_PRINT = {**PRESETS["A5 Balanced"][0], "one_booklet": False, "marks": Tru
                  "page_numbers": True, "cover": True, "hyphenate": True}
 DEFAULT_PREFS = {"save_folder": "", "open_after": True, "auto_preview": True, "remember": True, "calibre": "",
                  "two_sided": "auto", "hand_tested": False, "hand_reverse": False, "hand_upside_down": False}
+NOTEBOOK = Path.home() / "Documents" / "Notebook"  # stands for the book while a notebook is made
 ONE_BOOKLET = 1_000_000  # more sheets than any book has
 BOOK_TYPES = [("Books", "*.epub *.pdf *.mobi *.azw3 *.fb2 *.docx"), ("All files", "*.*")]
 
@@ -155,14 +158,14 @@ def load_config():
         found = data.get(name)
         return {book: texts for book, texts in found.items() if isinstance(texts, list) and all(isinstance(t, str) for t in texts)
                 } if isinstance(found, dict) else {}
-    return clean_print(data.get("print")), prefs, recent, own, lists("kept"), lists("removed")
+    return clean_print(data.get("print")), prefs, recent, own, lists("kept"), lists("removed"), clean_notebook(data.get("notebook"))
 
 
 class App:
     def __init__(self, root, book=None):
         self.root = root
         self.dpi = root.winfo_fpixels("1i") / 96
-        self.settings, self.prefs, self.recent, self.own_presets, self.all_kept, self.all_removed = load_config()
+        self.settings, self.prefs, self.recent, self.own_presets, self.all_kept, self.all_removed, self.notebook = load_config()
         self.removed = []  # names of the removed pages of the open book
         self.slots = []  # (left, top, right, bottom, page) of the pages in the preview
         self.hovered, self.pills = None, {}
@@ -231,7 +234,7 @@ class App:
 
     def open_popup(self):
         """Under the Open button: another book, or a recent one."""
-        items = [("Open a book…", "Ctrl+O", self.choose_book, "")]
+        items = [("Open a book…", "Ctrl+O", self.choose_book, ""), ("New notebook", "Ctrl+N", self.open_notebook, "")]
         others = [name for name in self.recent if name != str(self.book)]
         if others:
             items += ["Recent", *((self.short(Path(name).stem, 44), "", lambda name=name: self.open_book(name), "") for name in others)]
@@ -420,9 +423,11 @@ class App:
         about.pack(side="left", fill="x", expand=True)
         self.book_label = ttk.Label(about, style="Title.TLabel", wraplength=p(222))
         self.book_label.pack(anchor="w")
-        self.open_button = ttk.Button(about, text="Open book", command=self.open_popup)
+        self.open_button = ttk.Button(about, text="Open or new", command=self.open_popup)
         self.open_button.pack(anchor="w", pady=(p(8), 0))
 
+        self.notebook_panel = add(NotebookPanel(side, theme, self.notebook, self.notebook_changed), 18)
+        above = set(side.winfo_children())
         head("Preset", "Save as…", self.save_preset, top=18)
         self.preset_box = add(ttk.Combobox(side, textvariable=self.preset, state="readonly"), 4)
         for event in ("<Button-1>", "<Down>", "<space>", "<Alt-Down>"):  # our list has headings, the box's own list cannot
@@ -430,6 +435,7 @@ class App:
         self.preset_box.bind("<Up>", lambda _: "break")
         self.preset_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 5)
 
+        self.for_books = [w for w in side.winfo_children() if w not in above]  # hidden while a notebook is made
         head("Layout", "See how they work", self.show_guide)
         tiles = add(ttk.Frame(side), 4)
         tiles.columnconfigure((0, 1, 2, 3), weight=1, uniform="tile")
@@ -444,6 +450,7 @@ class App:
         one, self.lines_box, self.marks_box = checks(("one_booklet", "One booklet"), ("lines", "Cut and fold lines"), ("marks", "Spine numbers"))
         self.group_row, self.gutter_row = (*group, one), gutter
 
+        above = set(side.winfo_children())
         head("Text")
         (_, font), (_, size) = pair(
             ("Font", lambda box: ttk.Combobox(box, textvariable=self.vars["font"], width=8, values=[OWN_FONT, *self.fonts], state="readonly", height=12)),
@@ -459,6 +466,7 @@ class App:
         self.run_on_box = boxes[2]
         self.pdf_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 4)
 
+        self.for_books += [w for w in side.winfo_children() if w not in above]
         self.save_button = ttk.Button(result, text="Save PDF", command=self.save, style="Save.TButton")
         self.save_button.pack(side="bottom", fill="x", pady=(p(8), 0))
         self.files = tk.StringVar(value=self.prefs["two_sided"])
@@ -554,6 +562,7 @@ class App:
         self.canvas = tk.Canvas(holder, bg=DESK, highlightthickness=0)
         self.canvas.grid(sticky="nsew")
         self.start_button = ttk.Button(self.canvas, text="Choose a book", style="DeskAccent.TButton", command=self.choose_book)
+        self.notebook_button = ttk.Button(self.canvas, text="Make a notebook", style="DeskLarge.TButton", command=self.open_notebook)
         self.restore_look = ttk.Button(self.canvas, text="Put back", style="DeskAccent.TButton", command=self.put_shown_back)
         self.close_look = ttk.Button(self.canvas, text="Close", style="DeskLarge.TButton", command=lambda: self.look(None))
         self.start_picture = None
@@ -579,6 +588,7 @@ class App:
             # Arrow keys belong to the settings while one of them has the focus.
             self.root.bind(sequence, lambda _: self.root.focus_get() in (self.root, self.canvas) and self.go(target()))
         key("<Control-o>", self.choose_book)
+        key("<Control-n>", self.open_notebook)
         key("<Control-s>", self.save)
         key("<Control-comma>", self.preferences)
         key("<Control-plus>", lambda: self.set_zoom(self.zoom * 1.25))
@@ -653,7 +663,7 @@ class App:
         self.settings_updated(text=True)
 
     def set_sheets(self):
-        if self.book and not self.is_pdf():
+        if self.book and not self.is_pdf() and not self.is_notebook():
             self.fit = FitDialog(self, {key: name for key, (name, _) in LAYOUTS.items()})
 
     def save_preset(self):
@@ -700,7 +710,9 @@ class App:
         self.settings_updated(text=name not in ("group", "gutter", "marks", "lines", "one_booklet"))  # the layout sets the page size
 
     def settings_updated(self, text):
-        if text:
+        if self.is_notebook():
+            self.convert()  # takes no time
+        elif text:
             if self.job and self.job_key != self.key():
                 self.stop_job()
             if self.key() in self.cache or self.prefs["auto_preview"]:
@@ -718,7 +730,8 @@ class App:
         try:
             CONFIG.parent.mkdir(parents=True, exist_ok=True)
             CONFIG.write_text(json.dumps({"print": kept, "prefs": self.prefs, "recent": self.recent,
-                                          "presets": self.own_presets, "kept": self.all_kept, "removed": self.all_removed},
+                                          "presets": self.own_presets, "kept": self.all_kept, "removed": self.all_removed,
+                                          "notebook": self.notebook if self.prefs["remember"] else load_config()[6]},
                                          indent=2), encoding="utf-8")
         except OSError as error:
             messagebox.showwarning(APP, f"Your settings could not be saved.\n\n{error}", parent=self.root)
@@ -824,6 +837,21 @@ class App:
         self.save_config()
         self.convert()
 
+    def open_notebook(self):
+        self.stop_job()
+        self.book, self.pages, self.pages_key, self.peek = NOTEBOOK, None, None, None
+        self.position, self.pending_save, self.backs = 0, None, None
+        self.removed, self.sections, self.kept = [], [], []
+        self.convert()
+        self.canvas.focus_set()
+
+    def notebook_changed(self):
+        self.convert()
+        self.later("config", 1500, self.save_config)
+
+    def is_notebook(self):
+        return self.book is NOTEBOOK
+
     def keep_extras(self, hrefs):
         """Print these suggested sections; leave the others out."""
         if self.pages is not None:
@@ -838,6 +866,8 @@ class App:
             return None
         if self.is_pdf():
             return self.book
+        if self.is_notebook():
+            return self.book, Options(**self.notebook, layout=self.settings["layout"])
         s = settings or self.settings
         return self.book, TextOptions(s["font_size"], s["margin"], s["spacing"], s["page_numbers"], s["cover"], s["hyphenate"],
                                       paper(s["layout"]), s["font"], (), suggested(self.sections),
@@ -856,6 +886,9 @@ class App:
             self.show_pages(key, self.cache[key])
             return
         self.stop_job()
+        if self.is_notebook():
+            self.show_pages(key, make_notebook(key[1]))
+            return
         if self.is_pdf():
             try:
                 self.show_pages(key, BookPages(open_pages(self.book)))
@@ -978,9 +1011,10 @@ class App:
         if not self.start_picture:
             self.start_picture = self.paint_start()
         canvas.create_image(x, y - p(40), image=self.start_picture)
-        canvas.create_text(x, y + p(56), text="Print any ebook as a real book", fill=ON_DESK, font=(theme.display_font, 20))
-        canvas.create_text(x, y + p(88), text="Open an EPUB, MOBI, AZW3 or PDF. You get an A4 PDF, ready to fold, cut or staple.", fill=ON_DESK_MUTED, font=(theme.text_font, 10))
-        canvas.create_window(x, y + p(130), window=self.start_button)
+        canvas.create_text(x, y + p(56), text="Print a real book", fill=ON_DESK, font=(theme.display_font, 20))
+        canvas.create_text(x, y + p(88), text="From an ebook or PDF, or an empty notebook with your own paper. Ready to fold, cut or staple.", fill=ON_DESK_MUTED, font=(theme.text_font, 10))
+        canvas.create_window(x - p(5), y + p(130), window=self.start_button, anchor="e")
+        canvas.create_window(x + p(5), y + p(130), window=self.notebook_button, anchor="w")
 
     def paint_start(self):
         """An open book on a sheet of A4, with its fold line."""
@@ -1226,7 +1260,7 @@ class App:
 
     def hover(self, event):
         """Show a button on the page under the mouse."""
-        slot = self.page_at(event) if event and not self.exporting else None
+        slot = self.page_at(event) if event and not self.exporting and not self.is_notebook() else None
         number = slot[4] if slot else None
         if number == self.hovered:
             return
@@ -1245,7 +1279,7 @@ class App:
 
     def page_menu(self, event):
         slot = self.page_at(event)
-        if slot and not self.exporting:
+        if slot and not self.exporting and not self.is_notebook():
             self.hover(event)
             self.canvas.focus_set()
             anchor = tk.Frame(self.canvas, width=1, height=1, bg=DESK)
@@ -1396,6 +1430,9 @@ class App:
     def refresh(self, message=None):
         """Make labels, buttons and the status line match the current state."""
         s, busy = self.settings, bool(self.job or self.exporting)
+        for widget in self.for_books:
+            widget.grid_remove() if self.is_notebook() else widget.grid()
+        self.notebook_panel.grid() if self.is_notebook() else self.notebook_panel.grid_remove()
         self.book_label.config(text=self.short(self.book.stem, 64) if self.book else "No book open yet")
         self.show_cover()
         self.root.title(f"{self.book.stem} - {APP}" if self.book else APP)
@@ -1428,7 +1465,7 @@ class App:
                 each = f"{sizes[-1]} or {sizes[0]}" if sizes[0] != sizes[-1] else f"{sizes[0]}"
                 what = "half-sheet" if s["layout"] == POCKET else "sheet"
                 note += f", {len(sizes)} booklet{'s' * (len(sizes) != 1)} of {each} {what}{'s' * (sizes[0] != 1)}"
-            out = len(self.pages.doc) - count
+            out = 0 if self.is_notebook() else len(self.pages.doc) - count
             if out:
                 note += f". {out} left out"
             self.count_note.config(text=note)
@@ -1441,6 +1478,7 @@ class App:
         else:
             self.strip.pack_forget()
         self.fit_button.state(["!disabled" if self.book and not self.is_pdf() else "disabled"])
+        self.fit_button.pack_forget() if self.is_notebook() else self.fit_button.pack(side="right")
         self.save_button.state(["!disabled" if self.book and not self.exporting and not self.pending_save else "disabled"])
 
         for widget in (self.cancel_button, self.progress, self.update_button, self.backs_button):

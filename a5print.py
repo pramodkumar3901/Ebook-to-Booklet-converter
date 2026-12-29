@@ -233,6 +233,8 @@ class BookPages:
     self[i] and page numbers count only the pages that are left; removed holds places in self.doc.
     """
 
+    first_number = 1  # the first page that gets a number, counting from 0: not the cover
+
     def __init__(self, doc, number_height=None, extras=()):
         self.extras, self.kept = tuple(extras), frozenset()  # kept: hrefs of the extras that are printed
         self.doc, self.number_height = doc, number_height  # of the page number above the page bottom; None for no numbers
@@ -433,7 +435,7 @@ def draw_side(out, pages, slots, gutter=0, size=(HALF, A4_H), marks=(), lines=()
     doc, order, number_height = (pages.doc, pages.order, pages.number_height) if isinstance(pages, BookPages) else (pages, None, None)
     sheet = out.new_page(width=width * 2, height=height * (len(slots) // 2))
     for slot, number in enumerate(slots):
-        if number is None or not pages[number].get_contents():
+        if number is None:
             continue
         page = pages[number].rect
         left, top = slot % 2 * width, slot // 2 * height
@@ -446,8 +448,9 @@ def draw_side(out, pages, slots, gutter=0, size=(HALF, A4_H), marks=(), lines=()
         visible = target & pymupdf.Rect(left, top, left + width, top + height)
         clip = pymupdf.Rect((visible.x0 - x) / scale, (visible.y0 - y) / scale,
                             (visible.x1 - x) / scale, (visible.y1 - y) / scale)
-        sheet.show_pdf_page(visible, doc, order[number] if order else number, clip=clip + (page.x0, page.y0, page.x0, page.y0))
-        if number_height is not None and number:  # not on the first page
+        if pages[number].get_contents():
+            sheet.show_pdf_page(visible, doc, order[number] if order else number, clip=clip + (page.x0, page.y0, page.x0, page.y0))
+        if number_height is not None and number >= pages.first_number:
             text, points = str(number + 1), 6.5 * scale
             sheet.insert_text((x + (page.width * scale - pymupdf.get_text_length(text, "helv", points)) / 2,
                                y + (page.height - number_height) * scale), text, fontname="helv", fontsize=points, color=(.25, .25, .25))

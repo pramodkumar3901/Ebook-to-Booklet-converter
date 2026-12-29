@@ -1,6 +1,6 @@
 # Ebook to Booklet converter
 
-**Book Printer** is a Windows app that turns an EPUB into an A4 PDF for double-sided printing, with two A5 pages or four A6 pages on each side.
+**Book Printer** is a Windows app that turns an EPUB into an A4 PDF for double-sided printing, with two A5 pages or four A6 pages on each side. It also makes empty notebooks with your own choice of paper.
 
 **Start:** double-click `Start.cmd`, or drag a book onto it. Open a book, check the preview, then **Save PDF** and print it.
 
@@ -47,6 +47,26 @@ A thick stack cannot be folded or stapled, so a long book is split into booklets
 Turn on **One booklet** to fold the whole book as a single booklet, with no gluing. This suits books of up to about 10 sheets; for the pocket book, count half-sheets.
 
 The first sheet of each booklet has a black mark and its number on the fold. Staple and fold each booklet, stack them with number 1 on top, and check that the marks step down like a staircase. Then glue the spines. **⋯ > How to bind booklets** has the steps, and **See how they work > Binding booklets** shows them.
+
+## Make a notebook
+
+Choose **Make a notebook** on the start screen, or **Open or new > New notebook** (Ctrl+N). The layouts, booklets, preview and saving work as they do for a book.
+
+| Paper | Usual spacing |
+|---|---|
+| Ruled, Double ruled, Four lines | 7 mm, 10 mm, 3.5 mm |
+| Dotted, Boxed, Isometric | 5 mm |
+| Graph, with a stronger line every 5 squares | 2 mm |
+| Cornell, Checklist | 7 mm, 8 mm |
+| Music staves | 2 mm |
+| Blank, Day planner | |
+
+- **Sheets of A4** sets the size: a sheet gives 4 A5 pages or 8 A6 pages.
+- Change the spacing, colour, line thickness and margins. With margins of 0 the lines run to the edge, but most printers leave about 4 mm empty.
+- **Left-hand pages** can have another paper, such as blank pages facing ruled ones.
+- Add a red margin line (ruled papers), a date line, page numbers, or a title page with your own title.
+
+Print at scale **100%**, or the spacing will not be exact.
 
 ## Set the number of sheets
 
@@ -114,6 +134,7 @@ Built-in presets keep text at least 5 mm from the paper edge, because most print
 - `theme.py`: colours, type and controls
 - `removed_strip.py`: the strip with the pages that are left out
 - `trim.py`: finding sections to leave out, and joining chapters
+- `notebook.py`, `notebook_panel.py`: the notebook papers and their choices
 - `finder.py`, `fit_dialog.py`: finding settings for a number of sheets
 - `a5print.py`: the converter, also a command: `python a5print.py book.epub --layout booklet --font-size 9 --margin 8` (`--help` lists everything)
 - `test_*.py`: tests, run with `python -m unittest`
