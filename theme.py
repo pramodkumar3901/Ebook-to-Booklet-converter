@@ -4,6 +4,7 @@ A light panel with the choices, beside a dark desk where the white sheets stand 
 """
 import ctypes
 import tkinter as tk
+from ctypes import wintypes
 from tkinter import font as tkfont, ttk
 
 import pymupdf
@@ -18,9 +19,9 @@ ON_DESK, ON_DESK_MUTED = "#e9eef0", "#95a5ad"
 FOLD, CUT = "#2f86c1", "#d1503f"
 
 ICONS = {"open": "\ue8e5", "more": "\ue712", "settings": "\ue713", "help": "\ue897", "minus": "\ue738", "plus": "\ue710",
-         "left": "\ue76b", "right": "\ue76c", "check": "\ue73e", "close": "\ue711", "print": "\ue749", "back": "\ue7a7"}
+         "left": "\ue76b", "right": "\ue76c", "check": "\ue73e", "close": "\ue711", "print": "\ue749", "back": "\ue7a7", "info": "\ue946"}
 PLAIN = {"open": "", "more": "…", "settings": "≡", "help": "?", "minus": "−", "plus": "+", "left": "‹", "right": "›", "check": "✓",
-         "close": "✕", "print": "", "back": "↶"}
+         "close": "✕", "print": "", "back": "↶", "info": "ⓘ"}
 
 
 def rgb(colour):
@@ -252,6 +253,35 @@ def dress(window, colour, text):
         pass
 
 
+def screen_of(widget):
+    """(left, top, right, bottom) of the screen a widget is on, without the taskbar.
+
+    Tk only knows the main screen. Other screens can have places below 0 or beyond its width.
+    """
+    try:
+        user = ctypes.WinDLL("user32")  # our own copy, so the types below affect nobody else
+        user.MonitorFromPoint.argtypes, user.MonitorFromPoint.restype = [wintypes.POINT, wintypes.DWORD], ctypes.c_void_p
+        user.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        middle = wintypes.POINT(widget.winfo_rootx() + widget.winfo_width() // 2, widget.winfo_rooty() + widget.winfo_height() // 2)
+        info = (wintypes.DWORD * 10)(40)  # size, the whole screen, the part without the taskbar, flags
+        if user.GetMonitorInfoW(user.MonitorFromPoint(middle, 2), info):
+            return tuple(ctypes.c_long(value).value for value in info[5:9])
+    except (AttributeError, OSError):
+        pass
+    return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
+
+
+def place(box, beside, width, height, gap, align="left"):
+    """Where a small window goes: below a widget, or above it when there is no room, and always on the same screen."""
+    left, top, right, bottom = screen_of(beside)
+    x = beside.winfo_rootx() + (beside.winfo_width() - width if align == "right" else 0)
+    y = beside.winfo_rooty() + beside.winfo_height() + gap
+    if y + height > bottom:
+        above = beside.winfo_rooty() - height - gap
+        y = above if above >= top else bottom - height
+    box.geometry(f"{width}x{height}+{max(left, min(x, right - width))}+{max(top, y)}")
+
+
 class Popup(tk.Toplevel):
     """A list under a button. Items are headings (text), or (label, note, action, state); state is "on", "off" or ""."""
 
@@ -289,11 +319,7 @@ class Popup(tk.Toplevel):
                     part.bind("<ButtonRelease-1>", lambda _, i=len(self.rows) - 1: self.pick(i))
         self.update_idletasks()
         w, h = max(self.winfo_reqwidth(), width or 0), self.winfo_reqheight()
-        x = below.winfo_rootx() + (below.winfo_width() - w if align == "right" else 0)
-        y = below.winfo_rooty() + below.winfo_height() + px(4)
-        if y + h > self.winfo_screenheight() - px(50):
-            y = max(0, self.winfo_screenheight() - px(50) - h)
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        place(self, below, w, h, px(4), align)
         self.deiconify()
         self.lift()
         try:
@@ -311,11 +337,8 @@ class Popup(tk.Toplevel):
     def leave(self):
         """Close when the focus really went elsewhere, not only between parts of this list."""
         if self.winfo_exists():
-            try:
-                inside = str(self.focus_get() or "").startswith(str(self))
-            except KeyError:  # a part of the window that tkinter does not know
-                inside = False
-            if not inside:
+            # Not focus_get(): that fails while the list of a drop-down is open.
+            if not str(self.tk.call("focus")).startswith(str(self)):
                 self.destroy()
 
     def light(self, number):
@@ -330,3 +353,82 @@ class Popup(tk.Toplevel):
         action, owner = self.rows[number][2], self.master
         self.destroy()
         owner.after(1, action)  # after the list has gone
+
+
+class Hint:
+    """A short explanation that appears while the mouse rests on a widget. text can be a function, for texts that change."""
+
+    shown = None
+
+    def __init__(self, theme, widget, text, delay=450):
+        self.theme, self.widget, self.text, self.delay, self.timer, self.box = theme, widget, text, delay, None, None
+        info = isinstance(widget, InfoIcon)
+        for event in ("<Enter>", "<Motion>"):  # Motion too: Windows sometimes skips or repeats the other two
+            widget.bind(event, self.wait, add="+")
+        widget.bind("<Leave>", self.left, add="+")
+        widget.bind("<ButtonPress>", self.click if info else self.dismiss, add="+")
+        for event in ("<FocusOut>", "<KeyPress>", "<MouseWheel>", "<Destroy>"):
+            widget.bind(event, self.hide, add="+")
+        if info:
+            for event in ("<Return>", "<space>"):
+                widget.bind(event, lambda _: self.show())
+        self.dismissed = False
+
+    def under_mouse(self):
+        widget = self.widget
+        x, y = widget.winfo_pointerx() - widget.winfo_rootx(), widget.winfo_pointery() - widget.winfo_rooty()
+        return 0 <= x < widget.winfo_width() and 0 <= y < widget.winfo_height()
+
+    def wait(self, _=None):
+        if not self.timer and not self.box and not self.dismissed:
+            self.timer = self.widget.after(self.delay, self.show)
+
+    def left(self, _=None):
+        if not self.under_mouse():
+            self.dismissed = False
+            self.hide()
+
+    def dismiss(self, _=None):
+        """After a click on a button or field its note is in the way, until the mouse comes back."""
+        self.hide()
+        self.dismissed = True
+
+    def click(self, _=None):
+        self.hide()
+        self.show()
+
+    def hide(self, _=None):
+        if self.timer:
+            self.widget.after_cancel(self.timer)
+            self.timer = None
+        if self.box:
+            self.box.destroy()
+            self.box = None
+
+    def show(self):
+        self.hide()
+        text = self.text() if callable(self.text) else self.text
+        if not text or not self.widget.winfo_ismapped():
+            return
+        if Hint.shown:
+            Hint.shown.hide()
+        Hint.shown, px, widget = self, self.theme.px, self.widget
+        self.box = box = tk.Toplevel(widget.winfo_toplevel(), bg=DESK_LINE)
+        box.withdraw()
+        box.overrideredirect(True)
+        box.attributes("-topmost", True)
+        tk.Label(box, text=text, bg=DESK, fg=ON_DESK, font=(self.theme.text_font, 9), justify="left", wraplength=px(260),
+                 padx=px(10), pady=px(7)).pack(padx=1, pady=1)
+        box.update_idletasks()
+        place(box, widget, box.winfo_reqwidth(), box.winfo_reqheight(), px(6))
+        box.deiconify()
+
+
+class InfoIcon(tk.Label):
+    """A small i beside a heading, with a Hint."""
+
+    def __init__(self, theme, parent, text):
+        super().__init__(parent, text=theme.icon("info"), font=theme.icon_type(10), bg=SURFACE, fg=MUTED, takefocus=True, bd=0, padx=theme.px(5), cursor="hand2")
+        for event, colour in (("<Enter>", ACCENT), ("<Leave>", MUTED), ("<FocusIn>", ACCENT), ("<FocusOut>", MUTED)):
+            self.bind(event, lambda _, colour=colour: self.config(fg=colour))
+        self.hint = Hint(theme, self, text, 120)

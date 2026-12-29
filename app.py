@@ -23,7 +23,7 @@ from layout_guide import LayoutGuide
 from notebook import Options, make as make_notebook
 from notebook_panel import NotebookPanel, clean_notebook
 from removed_strip import RemovedStrip
-from theme import (CUT, DESK, DESK_RAISED, FOLD, INK, LINE, ON_DESK, ON_DESK_MUTED, SURFACE, Popup, Theme, blend, dress, rgb)
+from theme import (CUT, DESK, DESK_RAISED, FOLD, INK, LINE, ON_DESK, ON_DESK_MUTED, SURFACE, Hint, InfoIcon, Popup, Theme, blend, dress, rgb)
 from trim import EXTRA, sections, suggested
 
 APP = "Book Printer"
@@ -75,6 +75,20 @@ DEFAULT_PRINT = {**PRESETS["A5 Balanced"][0], "one_booklet": False, "marks": Tru
 DEFAULT_PREFS = {"save_folder": "", "open_after": True, "auto_preview": True, "remember": True, "calibre": "",
                  "two_sided": "auto", "hand_tested": False, "hand_reverse": False, "hand_upside_down": False}
 NOTEBOOK = Path.home() / "Documents" / "Notebook"  # stands for the book while a notebook is made
+HINTS = {
+    "group": "5 to 10 sheets is easiest to staple and fold.",
+    "gutter": "Moves the text away from the fold, so it stays easy to read.",
+    "one_booklet": "Folds everything as one booklet, with no gluing. Best up to about 10 sheets.",
+    "lines": "Prints dotted lines that show where to cut and fold.",
+    "marks": "Prints a mark and a number on the outside of each booklet's fold, so you can stack them in order.",
+    "cover": "Prints the cover as page 1.",
+    "run_on": "Chapters follow on, instead of each starting on a new page. Saves paper.",
+    "small_pictures": "Limits pictures to about a third of the page height, to save paper and ink.",
+    "hyphenate": "Splits long words at the end of a line, so the spaces between words stay even.",
+    "auto": "For a printer that prints both sides by itself.",
+    "hand": "Two PDFs, for a printer that prints one side at a time. Print the fronts, put the stack back, print the backs.",
+    "fit": "Choose a number of sheets, and the app finds the most readable settings that fit.",
+}
 ONE_BOOKLET = 1_000_000  # more sheets than any book has
 BOOK_TYPES = [("Books", "*.epub *.pdf *.mobi *.azw3 *.fb2 *.docx"), ("All files", "*.*")]
 
@@ -382,9 +396,11 @@ class App:
             row += 1
             return widget
 
-        def head(text, link=None, action=None, top=17):
+        def head(text, link=None, action=None, top=17, hint=None):
             line = add(ttk.Frame(side), top)
             ttk.Label(line, text=text, style="Head.TLabel").pack(side="left")
+            if hint:
+                InfoIcon(theme, line, hint).pack(side="left")
             if link:
                 button = ttk.Button(line, text=link, command=action, style="Link.TButton")
                 button.pack(side="right")
@@ -411,6 +427,8 @@ class App:
             boxes = []
             for i, (name, text) in enumerate(names):
                 boxes.append(ttk.Checkbutton(side, text=text, variable=self.vars[name]))
+                if name in HINTS:
+                    Hint(theme, boxes[-1], HINTS[name])
                 boxes[-1].grid(row=row + i // 2, column=i % 2, sticky="w", pady=(p(6), 0), padx=(p(6) if i % 2 else 0, 0))
             row += (len(names) + 1) // 2
             return boxes
@@ -428,26 +446,29 @@ class App:
 
         self.notebook_panel = add(NotebookPanel(side, theme, self.notebook, self.notebook_changed), 18)
         above = set(side.winfo_children())
-        head("Preset", "Save as…", self.save_preset, top=18)
+        head("Preset", "Save as…", self.save_preset, top=18, hint=self.preset_hint)
         self.preset_box = add(ttk.Combobox(side, textvariable=self.preset, state="readonly"), 4)
         for event in ("<Button-1>", "<Down>", "<space>", "<Alt-Down>"):  # our list has headings, the box's own list cannot
             self.preset_box.bind(event, self.open_presets)
         self.preset_box.bind("<Up>", lambda _: "break")
-        self.preset_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 5)
 
         self.for_books = [w for w in side.winfo_children() if w not in above]  # hidden while a notebook is made
-        head("Layout", "See how they work", self.show_guide)
+        head("Layout", "See how they work", self.show_guide, hint=lambda: self.layout_hint(self.settings["layout"]))
         tiles = add(ttk.Frame(side), 4)
         tiles.columnconfigure((0, 1, 2, 3), weight=1, uniform="tile")
         self.tiles = {}
         for column, (key, name) in enumerate(TILE_NAMES.items()):
             self.tiles[key] = ttk.Radiobutton(tiles, text=name, image=self.tile_picture(key), compound="top", value=key,
                                               variable=self.vars["layout"], style="Tile.TRadiobutton")
+            Hint(theme, self.tiles[key], lambda key=key: self.layout_hint(key))
             self.tiles[key].grid(row=0, column=column, sticky="nsew", padx=(0 if not column else p(3), 0 if column == 3 else p(3)))
         self.layout_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 7)
         group, gutter = pair(("Sheets per booklet", lambda box: ttk.Spinbox(box, from_=1, to=50, width=4, justify="center", textvariable=self.vars["group"])),
                              ("Extra space at fold (mm)", lambda box: ttk.Spinbox(box, from_=0, to=10, width=4, justify="center", textvariable=self.vars["gutter"])))
         one, self.lines_box, self.marks_box = checks(("one_booklet", "One booklet"), ("lines", "Cut and fold lines"), ("marks", "Spine numbers"))
+        for (label, field), name in ((group, "group"), (gutter, "gutter")):
+            for widget in (label, field):
+                Hint(theme, widget, HINTS[name])
         self.group_row, self.gutter_row = (*group, one), gutter
 
         above = set(side.winfo_children())
@@ -474,12 +495,14 @@ class App:
         choice.pack(side="bottom", fill="x", pady=(p(12), 0))
         choice.columnconfigure((0, 1), weight=1, uniform="files")
         for column, (text, value) in enumerate((("One PDF", "auto"), ("Fronts and backs", "hand"))):
-            ttk.Radiobutton(choice, text=text, value=value, variable=self.files, style="Choice.Toolbutton",
-                            command=self.files_changed).grid(row=0, column=column, sticky="ew", padx=(p(3) * column, p(3) * (1 - column)))
+            button = ttk.Radiobutton(choice, text=text, value=value, variable=self.files, style="Choice.Toolbutton", command=self.files_changed)
+            Hint(theme, button, HINTS[value])
+            button.grid(row=0, column=column, sticky="ew", padx=(p(3) * column, p(3) * (1 - column)))
         self.count_note = ttk.Label(result, style="Note.TLabel", wraplength=wrap)
         self.count_note.pack(side="bottom", anchor="w")
         self.fit_button = ttk.Button(result, text="Set sheets…", command=self.set_sheets, style="Link.TButton")
         self.fit_button.pack(side="right")
+        Hint(theme, self.fit_button, HINTS["fit"])
         self.count_label = ttk.Label(result, style="Big.TLabel")
         self.count_label.pack(side="left")
 
@@ -580,13 +603,17 @@ class App:
         self.canvas.bind("<MouseWheel>", self.wheel)
         self.canvas.bind("<Control-MouseWheel>", lambda e: self.set_zoom(self.zoom * (1.25 if e.delta > 0 else 0.8)))
 
+    def has_focus(self, *widgets):
+        """tkinter's focus_get() fails while the list of a drop-down is open, so ask Tk itself."""
+        return str(self.root.tk.call("focus")) in map(str, widgets)
+
     def bind_keys(self):
         def key(sequence, action):
             self.root.bind(sequence, lambda _: action())
 
         def move(sequence, target):
             # Arrow keys belong to the settings while one of them has the focus.
-            self.root.bind(sequence, lambda _: self.root.focus_get() in (self.root, self.canvas) and self.go(target()))
+            self.root.bind(sequence, lambda _: self.has_focus(self.root, self.canvas) and self.go(target()))
         key("<Control-o>", self.choose_book)
         key("<Control-n>", self.open_notebook)
         key("<Control-s>", self.save)
@@ -631,9 +658,16 @@ class App:
         same = [name for name, values in presets.items() if values.items() <= self.settings.items()]
         if self.preset.get() not in same:
             self.preset.set(same[0] if same else CUSTOM)
+
+    def preset_hint(self):
         name = self.preset.get()
-        self.preset_note.config(text=PRESETS[name][1] if name in PRESETS else
-                                "Your own preset." if name in presets else "Your own mix of settings.")
+        note = PRESETS[name][1] if name in PRESETS else "Your own preset." if name in self.own_presets else "Your own mix of settings."
+        return f"{name}: {note[0].lower()}{note[1:]}"
+
+    def layout_hint(self, layout):
+        """What to do with the paper, and how to print it."""
+        how = "Print the fronts, then the backs." if self.by_hand() else f"Print: {print_setup(layout).lower()}."
+        return f"{LAYOUTS[layout][1]}. {how}"
 
     def open_presets(self, _=None):
         self.preset_box.focus_set()
@@ -757,10 +791,12 @@ class App:
         flags = {name: tk.BooleanVar(value=self.prefs[name]) for name in ("open_after", "auto_preview", "remember")}
 
         def path_row(row, title, note, var, browse):
-            ttk.Label(body, text=title, style="Head.TLabel").grid(row=row, column=0, sticky="w", pady=(p(0 if not row else 16), p(4)))
+            line = ttk.Frame(body)
+            line.grid(row=row, column=0, sticky="w", pady=(p(0 if not row else 16), p(4)))
+            ttk.Label(line, text=title, style="Head.TLabel").pack(side="left")
+            InfoIcon(self.theme, line, note).pack(side="left")
             ttk.Entry(body, textvariable=var, width=52).grid(row=row + 1, column=0, sticky="ew")
             ttk.Button(body, text="Browse…", command=browse).grid(row=row + 1, column=1, padx=(p(6), 0))
-            ttk.Label(body, text=note, style="Note.TLabel").grid(row=row + 2, column=0, sticky="w", pady=(p(3), 0))
 
         def browse_folder():
             name = filedialog.askdirectory(parent=box, initialdir=folder.get() or None)
@@ -1184,7 +1220,7 @@ class App:
         """The page number and arrows above the preview."""
         self.zoom_button.config(text="Fit" if self.zoom == 1 else f"{self.zoom * 100:.0f}%")
         self.place_label.config(text=text)
-        if self.root.focus_get() is not self.goto:
+        if not self.has_focus(self.goto):
             self.goto.delete(0, "end")
             self.goto.insert(0, now)
         self.back_button.state(["!disabled" if position else "disabled"])
@@ -1437,8 +1473,9 @@ class App:
         self.show_cover()
         self.root.title(f"{self.book.stem} - {APP}" if self.book else APP)
         folds = s["layout"] in ("booklet", POCKET)
-        self.layout_note.config(text="Thick booklets are hard to staple and fold. 5 to 10 sheets works best."
-                                if folds and self.booklet_size() > 15 else f"{LAYOUTS[s['layout']][1]}. " + ("Print the fronts, then the backs." if self.by_hand() else f"Print: {print_setup(s['layout']).lower()}."))
+        thick = folds and self.booklet_size() > 15  # a warning, so not hidden in a hint
+        self.layout_note.config(text="Thick booklets are hard to staple and fold. 5 to 10 sheets works best." if thick else "")
+        self.layout_note.grid() if thick else self.layout_note.grid_remove()
         self.marks_box.state(["!disabled" if folds else "disabled"])
         self.lines_box.state(["disabled" if s["layout"] == "spread" else "!disabled"])
         self.group_row[0].config(text="Half-sheets per booklet" if s["layout"] == POCKET else "Sheets per booklet")
@@ -1453,7 +1490,8 @@ class App:
             widget.state(["disabled" if self.is_pdf() else "!disabled"])
         if not self.sections:
             self.run_on_box.state(["disabled"])
-        self.pdf_note.config(text="A PDF keeps its own text and margins." if self.is_pdf() else "")
+        self.pdf_note.config(text="A PDF keeps its own text and margins.")
+        self.pdf_note.grid() if self.is_pdf() else self.pdf_note.grid_remove()
 
         if self.is_current():
             count = len(self.pages)
