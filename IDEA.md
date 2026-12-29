@@ -1,19 +1,19 @@
-﻿# epub-to-a5-print
+# epub-to-a5-print
 
 Started: 2026-12-29
-Category:
+Category: Apps
 
 Category is one of: Apps, Devices, Web, AI-Lab, Learning, Design
 
 ## Problem
-What is this for, and who needs it?
+Print an EPUB as A5 pages, two per side of A4: 1-2 on the front, 3-4 on the back.
 
 ## Smallest first version
-The least that would be useful.
+EPUB in, print-ready landscape A4 PDF out.
 
 ## Done when
 Change each [ ] to [x] as it becomes true. Add your own lines.
 
-- [ ] The smallest first version works
+- [x] The smallest first version works
 - [ ] I have tried it for real
-- [ ] README.md says what it does and how to run it
+- [x] README.md says what it does and how to run it
