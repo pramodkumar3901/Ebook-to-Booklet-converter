@@ -489,8 +489,19 @@ def impose_steps(pages, dst, layout, group=8, gutter=0, marks=True, lines=True):
         part.unlink(missing_ok=True)
 
 
-def impose(src, dst, layout, group=8, gutter=0, opts=None, marks=True, lines=True):
-    with open_converted(src, opts) if opts else open_pages(src) as pages:
+def open_trimmed(path, layout, margin):
+    """The pages of a PDF without their empty edges."""
+    from pdf_trim import Trimmed  # it needs this module
+    with open_pages(path) as source:
+        work = Trimmed(source, cell(layout), margin)
+        for _ in work.steps():
+            pass
+        return BookPages(work.doc)
+
+
+def impose(src, dst, layout, group=8, gutter=0, opts=None, marks=True, lines=True, trim_margin=None):
+    """opts: for pages that Calibre made. trim_margin: cut the empty edges off a PDF and leave this many mm."""
+    with (open_converted(src, opts) if opts else open_pages(src) if trim_margin is None else open_trimmed(src, layout, trim_margin)) as pages:
         for _ in impose_steps(pages, dst, layout, group, gutter, marks, lines):
             pass
         return len(pages), sheets_needed(len(pages), layout)
@@ -507,7 +518,7 @@ def main():
     ap.add_argument("--layout", choices=list(AFTER), default="spread",
                     help="pocket makes an A6 book, the others A5")
     ap.add_argument("--font-size", type=float, default=11, help="approximate body text size in points (default 11)")
-    ap.add_argument("--margin", type=float, default=13, help="page margin in mm (default 13)")
+    ap.add_argument("--margin", type=float, help="page margin in mm (default 13, for a PDF 8)")
     ap.add_argument("--spacing", choices=list(SPACINGS), default="book", help="line spacing (default: as in the book)")
     ap.add_argument("--font", default="", help="for example Georgia (default: as in the book)")
     ap.add_argument("--group", type=int, default=8, help="booklet and pocket: most sheets in one booklet (default 8)")
@@ -518,6 +529,7 @@ def main():
     ap.add_argument("--new-page-chapters", action="store_true", help="start every chapter on a new page")
     ap.add_argument("--small-pictures", action="store_true", help="make large pictures smaller")
     ap.add_argument("--gutter", type=float, default=0, help="extra mm at the fold or bound edge (default 0)")
+    ap.add_argument("--no-trim", action="store_true", help="PDF: keep the empty edges, so the text is smaller")
     ap.add_argument("--no-page-numbers", action="store_true")
     ap.add_argument("--no-cover", action="store_true")
     ap.add_argument("--no-hyphens", action="store_true")
@@ -534,6 +546,12 @@ def main():
     if out.resolve() == args.book.resolve():
         ap.error("the output would overwrite the book")
 
+    pdf = args.book.suffix.lower() == ".pdf"
+    if args.margin is None:
+        args.margin = 8 if pdf else 13
+    if not 0 <= args.margin <= 40:
+        ap.error("--margin must be from 0 to 40")
+
     opts = TextOptions(args.font_size, args.margin, args.spacing, not args.no_page_numbers,
                        not args.no_cover, not args.no_hyphens, paper(args.layout), args.font,
                        () if args.all_sections or args.book.suffix.lower() != ".epub" else trim.suggested(trim.sections(args.book)),
@@ -541,13 +559,13 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as tmp:
             a5, converted = args.book, None
-            if args.book.suffix.lower() != ".pdf":
+            if not pdf:
                 print(f"Converting to {opts.paper.upper()} pages (a long book can take a minute)...", flush=True)
                 a5 = Path(tmp) / "pages.pdf"
                 Conversion(args.book, a5, opts).run()
                 converted = opts
             count, sheets = impose(a5, out, args.layout, args.group, args.gutter, converted,
-                                   not args.no_marks, not args.no_lines)
+                                   not args.no_marks, not args.no_lines, args.margin if pdf and not args.no_trim else None)
     except ConvertError as error:
         sys.exit(str(error))
 

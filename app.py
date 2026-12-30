@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -22,6 +23,7 @@ from fit_dialog import FitDialog, as_choice
 from layout_guide import LayoutGuide
 from notebook import Options, make as make_notebook
 from notebook_panel import NotebookPanel, clean_notebook
+from pdf_trim import Trimmed
 from removed_strip import RemovedStrip
 from theme import (CUT, DESK, DESK_RAISED, FOLD, INK, LINE, ON_DESK, ON_DESK_MUTED, SURFACE, Hint, InfoIcon, Popup, Theme, blend, dress, rgb)
 from trim import EXTRA, sections, suggested
@@ -70,7 +72,7 @@ PRESET_GROUPS = {
 PRESETS = {name: values for group in PRESET_GROUPS.values() for name, values in group.items()}
 CUSTOM = "Custom"
 SIZES = [px * 0.75 for px in range(9, 25)]  # Calibre works in whole pixels
-DEFAULT_PRINT = {**PRESETS["A5 Balanced"][0], "one_booklet": False, "marks": True, "lines": True, "run_on": True, "small_pictures": False,
+DEFAULT_PRINT = {**PRESETS["A5 Balanced"][0], "one_booklet": False, "marks": True, "lines": True, "run_on": True, "small_pictures": False, "trim_pdf": True,
                  "page_numbers": True, "cover": True, "hyphenate": True}
 DEFAULT_PREFS = {"save_folder": "", "open_after": True, "auto_preview": True, "remember": True, "calibre": "",
                  "two_sided": "auto", "hand_tested": False, "hand_reverse": False, "hand_upside_down": False}
@@ -175,6 +177,13 @@ def load_config():
     return clean_print(data.get("print")), prefs, recent, own, lists("kept"), lists("removed"), clean_notebook(data.get("notebook"))
 
 
+class TrimJob:
+    cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
+
+
 class App:
     def __init__(self, root, book=None):
         self.root = root
@@ -188,6 +197,7 @@ class App:
         self.cover_of = None
         self.tmp = Path(tempfile.mkdtemp(prefix="a5print-"))
         self.cache = {}  # conversion key -> open document with the book pages
+        self.boxes, self.scales = {}, {}  # of PDFs: what is printed where; conversion key -> (scale, scale without trimming)
         self.events = queue.Queue()
         self.book = self.pages = self.pages_key = self.job = None
         self.guide = self.fit = self.last_sheets = None
@@ -239,7 +249,7 @@ class App:
             "font_size": tk.StringVar(), "margin": tk.StringVar(), "spacing": tk.StringVar(),
             "font": tk.StringVar(),
             "page_numbers": tk.BooleanVar(), "cover": tk.BooleanVar(), "marks": tk.BooleanVar(), "hyphenate": tk.BooleanVar(),
-            "one_booklet": tk.BooleanVar(), "lines": tk.BooleanVar(), "run_on": tk.BooleanVar(), "small_pictures": tk.BooleanVar(),
+            "one_booklet": tk.BooleanVar(), "lines": tk.BooleanVar(), "run_on": tk.BooleanVar(), "small_pictures": tk.BooleanVar(), "trim_pdf": tk.BooleanVar(),
         }
         self.preset = tk.StringVar()
         self.view = tk.StringVar(value="sheets")
@@ -482,10 +492,11 @@ class App:
 
         head("Pages")
         boxes = checks(("cover", "Cover"), ("page_numbers", "Page numbers"), ("run_on", "Join chapters"), ("small_pictures", "Smaller pictures"),
-                       ("hyphenate", "Hyphenate words"))
+                       ("hyphenate", "Hyphenate words"), ("trim_pdf", "Trim margins"))
+        self.trim_box, self.margin_box = boxes.pop(), margin
+        Hint(theme, self.trim_box, self.trim_hint)
         self.text_widgets = [font, size, lines, margin, *boxes]
         self.run_on_box = boxes[2]
-        self.pdf_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 4)
 
         self.for_books += [w for w in side.winfo_children() if w not in above]
         self.save_button = ttk.Button(result, text="Save PDF", command=self.save, style="Save.TButton")
@@ -901,7 +912,8 @@ class App:
         if not self.book:
             return None
         if self.is_pdf():
-            return self.book
+            s = settings or self.settings
+            return (self.book, paper(s["layout"]), s["margin"]) if s["trim_pdf"] else self.book
         if self.is_notebook():
             return self.book, Options(**self.notebook, layout=self.settings["layout"])
         s = settings or self.settings
@@ -927,9 +939,14 @@ class App:
             return
         if self.is_pdf():
             try:
-                self.show_pages(key, BookPages(open_pages(self.book)))
+                source = open_pages(self.book)
             except ConvertError as error:
                 self.failed(error)
+                return
+            if self.settings["trim_pdf"]:
+                self.trim(key, source)
+            else:
+                self.show_pages(key, BookPages(source))
             return
         self.serial += 1
         serial, target = self.serial, self.tmp / f"{self.serial}.pdf"
@@ -949,6 +966,46 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         self.progress.config(value=0)
         self.refresh()
+
+    def trim(self, key, source):
+        """Cut the empty edges off a PDF, a little at a time so that the window keeps working."""
+        book = self.book
+        self.job = job = TrimJob()
+        self.job_key = key
+        work = Trimmed(source, cell(self.settings["layout"]), self.settings["margin"], self.boxes.get(book))
+        steps = work.steps()
+
+        def step():
+            if job.cancelled or self.job is not job:
+                source.close()
+                work.doc.close()
+                return
+            try:
+                pause = time.monotonic() + .04
+                while time.monotonic() < pause:
+                    done, total = next(steps)
+                self.progress.config(value=done / total * 100)
+                self.root.after(1, step)
+            except StopIteration:
+                source.close()
+                self.job, self.boxes = None, {book: work.boxes}
+                self.scales[key] = work.scale, work.before
+                self.show_pages(key, BookPages(work.doc))
+            except (RuntimeError, ValueError) as error:  # a damaged page
+                source.close()
+                work.doc.close()
+                self.job = None
+                self.failed(ConvertError(f"The margins of this PDF could not be trimmed. Turn off Trim margins to print it as it is.\n\n{error}"))
+        self.root.after(1, step)
+        self.progress.config(value=0)
+        self.refresh()
+
+    def trim_hint(self):
+        text = "Cuts off the empty edges of a PDF, so the text prints larger. The Margins setting is what remains. Nothing printed is cut off."
+        now = self.scales.get(self.pages_key) if self.is_current() else None
+        if now:
+            text += f" This PDF prints at {now[0]:.0%} of its size" + (f", without trimming {now[1]:.0%}." if now[0] > now[1] else ": its margins are small already.")
+        return text
 
     def poll(self):
         """Handle messages from the conversion thread; only this thread touches the window."""
@@ -1490,8 +1547,9 @@ class App:
             widget.state(["disabled" if self.is_pdf() else "!disabled"])
         if not self.sections:
             self.run_on_box.state(["disabled"])
-        self.pdf_note.config(text="A PDF keeps its own text and margins.")
-        self.pdf_note.grid() if self.is_pdf() else self.pdf_note.grid_remove()
+        self.trim_box.grid() if self.is_pdf() else self.trim_box.grid_remove()
+        if self.is_pdf() and s["trim_pdf"]:
+            self.margin_box.state(["!disabled"])
 
         if self.is_current():
             count = len(self.pages)
@@ -1526,7 +1584,7 @@ class App:
         if busy:
             self.progress.pack(side="right", padx=self.px(8))
             message = ("Saving…" if self.exporting else "Converting, then saving…" if self.pending_save
-                       else "Converting the book…")
+                       else "Trimming the margins…" if self.is_pdf() else "Converting the book…")
         elif self.book and not self.is_current():
             self.update_button.pack(side="right")
             message = message or "The preview does not match the settings yet."

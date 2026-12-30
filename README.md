@@ -1,6 +1,6 @@
 # Ebook to Booklet converter
 
-**Book Printer** is a Windows app that turns an EPUB into an A4 PDF for double-sided printing, with two A5 pages or four A6 pages on each side. It also makes empty notebooks with your own choice of paper.
+**Book Printer** is a Windows app that turns an EPUB or PDF into an A4 PDF for double-sided printing, with two A5 pages or four A6 pages on each side. It also makes empty notebooks with your own choice of paper.
 
 **Start:** double-click `Start.cmd`, or drag a book onto it. Open a book, check the preview, then **Save PDF** and print it.
 
@@ -47,6 +47,18 @@ A thick stack cannot be folded or stapled, so a long book is split into booklets
 Turn on **One booklet** to fold the whole book as a single booklet, with no gluing. This suits books of up to about 10 sheets; for the pocket book, count half-sheets.
 
 The first sheet of each booklet has a black mark and its number on the fold. Staple and fold each booklet, stack them with number 1 on top, and check that the marks step down like a staircase. Then glue the spines. **⋯ > How to bind booklets** has the steps, and **See how they work > Binding booklets** shows them.
+
+## Print a PDF as a booklet
+
+Open a PDF like any other book. Its pages are fixed, so the app makes them smaller to fit A5 or A6; the font, text size and line spacing cannot be changed.
+
+**Trim margins** cuts off the empty edges first, so the text prints larger. The **Margins** setting is what remains: smaller margins give larger text. Point at **Trim margins** to see the size with and without it.
+
+- Nothing that is printed on a page is cut off. A page with something wide, such as a table, gets its own size.
+- Covers and other filled pages keep the whole paper, and no page prints smaller than without trimming.
+- It also works for scanned pages, unless dark edges or stains reach the side of the page.
+
+If you have the same book as an EPUB, use that: its text can be set to any size.
 
 ## Make a notebook
 
@@ -124,7 +136,7 @@ Built-in presets keep text at least 5 mm from the paper edge, because most print
 
 ## Needs
 
-[Calibre](https://calibre-ebook.com), and Python with `pip install pymupdf`. Copy-protected (DRM) books cannot be converted. A PDF can be opened too, but keeps its own text size and margins.
+[Calibre](https://calibre-ebook.com), and Python with `pip install pymupdf`. Copy-protected (DRM) books cannot be converted. A PDF needs no Calibre.
 
 ## Files
 
@@ -134,6 +146,7 @@ Built-in presets keep text at least 5 mm from the paper edge, because most print
 - `theme.py`: colours, type and controls
 - `removed_strip.py`: the strip with the pages that are left out
 - `trim.py`: finding sections to leave out, and joining chapters
+- `pdf_trim.py`: cutting the empty edges off a PDF
 - `notebook.py`, `notebook_panel.py`: the notebook papers and their choices
 - `finder.py`, `fit_dialog.py`: finding settings for a number of sheets
 - `a5print.py`: the converter, also a command: `python a5print.py book.epub --layout booklet --font-size 9 --margin 8` (`--help` lists everything)
