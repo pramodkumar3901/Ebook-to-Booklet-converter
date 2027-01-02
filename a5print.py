@@ -33,6 +33,7 @@ FONTS = {
 }
 PAPER_HEIGHT = {"a5": 210, "a6": 148}  # mm
 POCKET = "pocket"  # the only layout with A6 pages, on portrait A4
+TINY = "tiny"  # A7 pages on landscape A4, only for notebooks: text that small is hard to read
 AFTER = {
     "spread": "Read as is: pages 1-2 on the front, 3-4 on the back.",
     "cut": "Cut the whole stack down the middle, then put the left pile on top of the right pile.",
@@ -43,16 +44,26 @@ AFTER = {
 
 
 def paper(layout):
-    return "a6" if layout == POCKET else "a5"
+    return {POCKET: "a6", TINY: "a7"}.get(layout, "a5")
+
+
+def grid(layout):
+    """Pieces across and down a sheet. A piece is two pages side by side, and is folded between them (or cut, for "cut")."""
+    return {POCKET: (1, 2), TINY: (2, 2)}.get(layout, (1, 1))
+
+
+def pieces(layout):
+    across, down = grid(layout)
+    return across * down
 
 
 def cell(layout):
     """Width and height of one book page on the sheet."""
-    return (A4_H / 2, A4_W / 2) if layout == POCKET else (HALF, A4_H)
+    return {POCKET: (A4_H / 2, A4_W / 2), TINY: (A4_W / 4, A4_H / 2)}.get(layout, (HALF, A4_H))
 
 
 def sheets_needed(count, layout):
-    return -(-count // (8 if layout == POCKET else 4))
+    return -(-count // (4 * pieces(layout)))
 
 
 def print_setup(layout):
@@ -335,34 +346,40 @@ def booklet_sizes(sheets, group):
     return [small + 1] * extra + [small] * (booklets - extra)
 
 
+def behind(spot, layout):
+    """Which piece shows its back at this spot, when the sheet is turned like a page of a book."""
+    across, _ = grid(layout)
+    return spot // across * across + across - 1 - spot % across
+
+
 def booklet_places(count, layout, group=8):
-    """For each printed side, one (booklet, booklets, sheet, sheets) per row; all count from 1."""
-    if layout not in ("booklet", POCKET):
+    """For each printed side, one (booklet, booklets, sheet, sheets) per piece, from the top left; all count from 1."""
+    if layout not in ("booklet", POCKET, TINY):
         return [()] * (sheets_needed(count, layout) * 2)
-    rows = 2 if layout == POCKET else 1
-    sheets = sheets_needed(count, layout)
-    sizes = booklet_sizes(sheets * rows, group)
+    sheets, spots = sheets_needed(count, layout), range(pieces(layout))
+    sizes = booklet_sizes(sheets * len(spots), group)
     flat = [(b, len(sizes), s, size) for b, size in enumerate(sizes, 1) for s in range(1, size + 1)]
-    return [tuple(flat[sheet + row * sheets] for row in range(rows)) for sheet in range(sheets) for _ in "fb"]
+    return [tuple(flat[sheet + (behind(spot, layout) if back else spot) * sheets] for spot in spots)
+            for sheet in range(sheets) for back in (False, True)]
 
 
 def spine_marks(count, layout, group=8):
-    """For each printed side, (row, booklet) of the marks to print: only on the outside of a booklet."""
-    return [[(row, booklet) for row, (booklet, booklets, sheet, _) in enumerate(places)
+    """For each printed side, (piece, booklet) of the marks to print: only on the outside of a booklet."""
+    return [[(spot, booklet) for spot, (booklet, booklets, sheet, _) in enumerate(places)
              if booklets > 1 and sheet == 1 and side % 2 == 0]
             for side, places in enumerate(booklet_places(count, layout, group))]
 
 
 def guide_lines(count, layout, group=8):
-    """For each printed side, the lines to print as ("cut" or "fold", row, label).
+    """For each printed side, the lines to print as ("fold", piece, label), ("down", 0, label) or ("across", 0, label).
 
     Cuts go on the fronts. Folds also go on the inside of each booklet, where they show while stapling.
     """
     total = sheets_needed(count, layout)
-    cuts = [[("cut", 0, f"Cut. A4 sheet {side // 2 + 1} of {total}")] if side % 2 == 0 and layout in ("cut", POCKET) else []
-            for side in range(total * 2)]
-    folds = [[("fold", row, (f"Booklet {booklet}, sheet" if booklets > 1 else "Sheet") + f" {sheet} of {of}")
-              for row, (booklet, booklets, sheet, of) in enumerate(places) if side % 2 == 0 or sheet == of]
+    ways = {"cut": ("down",), POCKET: ("across",), TINY: ("down", "across")}.get(layout, ())
+    cuts = [[(way, 0, f"Cut. A4 sheet {side // 2 + 1} of {total}") for way in ways] if side % 2 == 0 else [] for side in range(total * 2)]
+    folds = [[("fold", spot, (f"Booklet {booklet}, sheet" if booklets > 1 else "Sheet") + f" {sheet} of {of}")
+              for spot, (booklet, booklets, sheet, of) in enumerate(places) if side % 2 == 0 or sheet == of]
              for side, places in enumerate(booklet_places(count, layout, group))]
     return [cut + fold for cut, fold in zip(cuts, folds)]
 
@@ -380,34 +397,51 @@ def draw_line(sheet, line, size):
     The label sits on the line, so it disappears in the fold. It is always in the same place, so a tidy stack lines up.
     """
     width, height = size
-    kind, row, label = line
-    grey, dark, dashes = (.5, .5, .5), (.3, .3, .3), "[5 3] 0" if kind == "cut" else "[1 3] 0"
+    kind, spot, label = line
+    grey, dark, dashes = (.5, .5, .5), (.3, .3, .3), "[1 3] 0" if kind == "fold" else "[5 3] 0"
     start, length = 6 * MM, pymupdf.get_text_length(label, "helv", 5.5)  # printers cannot reach the paper edge
     half = 2  # of the height of capital letters
-    if kind == "cut" and sheet.rect.height > sheet.rect.width:  # across the sheet
-        sheet.draw_line((0, height), (width * 2, height), color=grey, width=0.6, dashes=dashes)
-        sheet.draw_rect((start - 2, height - half - 1, start + length + 2, height + half + 1), color=None, fill=(1, 1, 1))
-        sheet.insert_text((start, height + half), label, fontname="helv", fontsize=5.5, color=dark)
+    if kind == "across":
+        y = sheet.rect.height / 2
+        sheet.draw_line((0, y), (sheet.rect.width, y), color=grey, width=0.6, dashes=dashes)
+        sheet.draw_rect((start - 2, y - half - 1, start + length + 2, y + half + 1), color=None, fill=(1, 1, 1))
+        sheet.insert_text((start, y + half), label, fontname="helv", fontsize=5.5, color=dark)
         return
-    top = row * height
-    sheet.draw_line((width, top), (width, top + height), color=grey, width=0.6, dashes=dashes)
+    if kind == "down":
+        x, top, bottom = sheet.rect.width / 2, 0, sheet.rect.height
+    else:
+        x, top = middle_of(spot, sheet, size)
+        bottom = top + height
+    sheet.draw_line((x, top), (x, bottom), color=grey, width=0.6, dashes=dashes)
     top += start
-    sheet.draw_rect((width - half - 1, top - 2, width + half + 1, top + length + 2), color=None, fill=(1, 1, 1))
-    sheet.insert_text((width + half, top + length), label, fontname="helv", fontsize=5.5, color=dark, rotate=90)
+    sheet.draw_rect((x - half - 1, top - 2, x + half + 1, top + length + 2), color=None, fill=(1, 1, 1))
+    sheet.insert_text((x + half, top + length), label, fontname="helv", fontsize=5.5, color=dark, rotate=90)
+
+
+def middle_of(spot, sheet, size):
+    """The top of the fold of a piece."""
+    across = round(sheet.rect.width / size[0] / 2)
+    return (spot % across * 2 + 1) * size[0], spot // across * size[1]
 
 
 def sides(count, layout, group=8):
     """List the page indexes on each printed side; None is a blank.
 
-    A side is (left, right), or (top left, top right, bottom left, bottom right) for A6.
+    A side is (left, right), or row by row from the top left: 4 pages for A6, 8 for A7.
     """
-    if layout == POCKET:
-        # Each A5 half-sheet is a folded sheet of its own. The top halves come first, so
-        # cutting the stack and putting the top pile on the bottom pile gives the right order.
-        # Fill up to whole A4 sheets first, so that blanks end up at the back of the book.
-        half = sheets_needed(count, POCKET) * 2
-        halves = [tuple(p if p < count else None for p in pair) for pair in sides(half * 4, "booklet", group)]
-        return [halves[i] + halves[half + i] for i in range(half)]
+    many = pieces(layout)
+    if many > 1:
+        # Each piece is a folded sheet of its own. All first pieces come before all second ones, and so on, so cutting
+        # the stack and piling up the parts in that order gives the right order. Fill up to whole A4 sheets first, so
+        # that blanks end up at the back of the book.
+        sheets = sheets_needed(count, layout)
+        small = [tuple(p if p < count else None for p in pair) for pair in sides(sheets * many * 4, "booklet", group)]
+        result = []
+        for sheet in range(sheets):
+            for back in (0, 1):
+                spots = [behind(spot, layout) if back else spot for spot in range(many)]
+                result.append(sum((small[(spot * sheets + sheet) * 2 + back] for spot in spots), ()))
+        return result
     sheets = -(-count // 4)
     order = []
     if layout == "spread":
@@ -430,15 +464,18 @@ def sides(count, layout, group=8):
 
 
 def draw_side(out, pages, slots, gutter=0, size=(HALF, A4_H), marks=(), lines=()):
-    """Add one side to out, two pages of the given size to a row. gutter (mm) moves text away from the fold or bound edge."""
+    """Add one side to out, with pages of the given size. gutter (mm) moves text away from the fold or bound edge."""
     width, height = size
     doc, order, number_height = (pages.doc, pages.order, pages.number_height) if isinstance(pages, BookPages) else (pages, None, None)
-    sheet = out.new_page(width=width * 2, height=height * (len(slots) // 2))
+    columns = 4 if len(slots) == 8 else 2
+    sheet = out.new_page(width=width * columns, height=height * (len(slots) // columns))
+    for name in ("helv", "hebo"):  # before the pages: fonts with these names inside them would count as the sheet's own
+        sheet.insert_font(fontname=name)
     for slot, number in enumerate(slots):
         if number is None:
             continue
         page = pages[number].rect
-        left, top = slot % 2 * width, slot // 2 * height
+        left, top = slot % columns * width, slot // columns * height
         scale = min(width / page.width, height / page.height)
         # Right-hand pages (1, 3, 5...) are bound on their left edge, and the reverse.
         shift = gutter * MM * (1 if number % 2 == 0 else -1)
@@ -456,13 +493,15 @@ def draw_side(out, pages, slots, gutter=0, size=(HALF, A4_H), marks=(), lines=()
                                y + (page.height - number_height) * scale), text, fontname="helv", fontsize=points, color=(.25, .25, .25))
     for line in lines:
         draw_line(sheet, line, size)
-    for row, booklet in marks:
+    for spot, booklet in marks:
         # On the fold, a step lower for each booklet, so a stack in the right order shows a staircase.
         # It starts below the label of the fold line.
-        y = row * height + height * (0.22 + 0.055 * ((booklet - 1) % 13))
-        sheet.draw_rect((width - 1.2 * MM, y, width + 1.2 * MM, y + 5 * MM), color=None, fill=(0, 0, 0))
+        x, top = middle_of(spot, sheet, size)
+        start = max(height * 0.22, 32 * MM)
+        y = top + start + min(height * 0.055, (height - start - 8 * MM) / 13) * ((booklet - 1) % 13)
+        sheet.draw_rect((x - 1.2 * MM, y, x + 1.2 * MM, y + 5 * MM), color=None, fill=(0, 0, 0))
         text = str(booklet)
-        sheet.insert_text((width - pymupdf.get_text_length(text, "hebo", 6) / 2, y + 5 * MM + 6), text,
+        sheet.insert_text((x - pymupdf.get_text_length(text, "hebo", 6) / 2, y + 5 * MM + 6), text,
                           fontname="hebo", fontsize=6)
     return sheet
 

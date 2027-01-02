@@ -21,10 +21,10 @@ Try a few sheets or a short book first. If the backs come out in the wrong order
 
 | Layout | What to do with the paper |
 |---|---|
-| Side by side | Nothing: pages 1 and 2 are on the front, 3 and 4 on the back |
-| Fold into a book | Staple and fold small booklets, then bind them together |
+| A5 book | Staple and fold small booklets, then bind them together. With **Fold into booklets** off: nothing, the pages lie side by side, 1 and 2 on the front, 3 and 4 on the back |
 | Cut in half | Cut the stack down the middle, put the left pile on the right pile |
 | Pocket book (A6) | Cut the stack across the middle, put the top pile on the bottom pile, then fold it |
+| Tiny (A7), only for notebooks | Cut the stack twice, then fold it, see [Tiny notebook](#tiny-notebook-a7) |
 
 **See how they work** (beside Layout) plays a short animation of each one.
 
@@ -73,10 +73,20 @@ Choose **Make a notebook** on the start screen, or **Open or new > New notebook*
 | Music staves | 2 mm |
 | Blank, Day planner | |
 
-- **Sheets of A4** sets the size: a sheet gives 4 A5 pages or 8 A6 pages.
+- **Sheets of A4** sets the size: a sheet gives 4 A5, 8 A6 or 16 A7 pages.
 - Change the spacing, colour, line thickness and margins. With margins of 0 the lines run to the edge, but most printers leave about 4 mm empty.
 - **Left-hand pages** can have another paper, such as blank pages facing ruled ones.
 - Add a red margin line (ruled papers), a date line, page numbers, or a title page with your own title.
+
+### Tiny notebook (A7)
+
+Only for notebooks, because the text of a book would be too small. Each A4 sheet becomes 4 small folded sheets, or 16 pages of 74 × 105 mm.
+
+1. Cut the whole stack down the middle. Put the left pile on the right pile.
+2. Cut across the middle. Put the top pile on the bottom pile.
+3. Take one booklet at a time, staple it on the fold line and fold it.
+
+Print it like the A5 layouts: landscape, **flip on short edge**. A notebook remembers its own layout, apart from the one for books.
 
 Print at scale **100%**, or the spacing will not be exact.
 

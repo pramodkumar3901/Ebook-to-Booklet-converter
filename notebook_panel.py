@@ -2,21 +2,22 @@
 import tkinter as tk
 from tkinter import ttk
 
+from a5print import POCKET, TINY
 from notebook import COLOURS, SHEET_LIMITS, SPACING_LIMITS, STYLES, WEIGHTS, WITH_MARGIN_LINE, Options, draw_paper, rgb
 from theme import Hint, InfoIcon
 
 SAME = "Same as right"
 HINTS = {
-    "sheets": "One sheet gives 4 A5 pages or 8 A6 pages.",
+    "sheets": "One sheet gives 4 A5, 8 A6 or 16 A7 pages.",
     "left": "Give the left-hand pages another paper, such as blank pages facing ruled ones.",
     "margin": "With 0 the lines run to the edge, but most printers leave about 4 mm empty.",
     "margin_line": "A red line down the page, for ruled papers.",
     "date": "Room for the date at the top of every page.",
     "title_page": "A first page with your title and room for your name.",
 }
-CHOICES = {"style": STYLES, "left": {"": SAME, **STYLES}, "colour": COLOURS, "weight": WEIGHTS}
+CHOICES = {"style": STYLES, "left": {"": SAME, **STYLES}, "colour": COLOURS, "weight": WEIGHTS, "layout": ("spread", "cut", "booklet", POCKET, TINY)}
 NUMBERS = {"spacing": (*SPACING_LIMITS, float), "margin": (0, 25, int), "sheets": (*SHEET_LIMITS, int)}
-DEFAULTS = {name: value for name, value in Options().__dict__.items() if name != "layout"}  # the layout is shared with books
+DEFAULTS = dict(Options().__dict__)
 TILE_SPACING = {"ruled": 6, "double": 9, "four": 3, "dots": 5, "boxed": 5, "graph": 2.4, "isometric": 7, "cornell": 5, "checklist": 7, "music": 2}
 
 
@@ -40,7 +41,7 @@ class NotebookPanel(ttk.Frame):
         self.values, self.changed, self.loading = values, changed, False
         px = self.px = theme.px
         self.columnconfigure((0, 1), weight=1, uniform="half")
-        self.vars = {name: tk.BooleanVar() if isinstance(value, bool) else tk.StringVar() for name, value in DEFAULTS.items()}
+        self.vars = {name: tk.BooleanVar() if isinstance(value, bool) else tk.StringVar() for name, value in DEFAULTS.items() if name != "layout"}  # it has its own place in the window
 
         line = ttk.Frame(self)
         line.grid(row=0, column=0, sticky="w")
@@ -101,7 +102,8 @@ class NotebookPanel(ttk.Frame):
     def show(self):
         """Copy the values into the controls."""
         self.loading = True
-        for name, value in self.values.items():
+        for name in self.vars:
+            value = self.values[name]
             if name == "left":
                 value = STYLES[value][0] if value else SAME
             elif name in NUMBERS:

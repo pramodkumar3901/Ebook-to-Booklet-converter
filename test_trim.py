@@ -127,7 +127,7 @@ class Lines(unittest.TestCase):
             pages.new_page(width=420, height=595)
             for booklet in range(1, 14):  # every place the mark can have
                 sheet = draw_side(out, pages, (None,) * 4, 0, cell("pocket"), [(1, booklet)],
-                                  [("cut", 0, "Cut. A4 sheet 100 of 100"), ("fold", 1, f"Booklet {booklet}, sheet 10 of 10")])
+                                  [("across", 0, "Cut. A4 sheet 100 of 100"), ("fold", 1, f"Booklet {booklet}, sheet 10 of 10")])
                 (cut,), (fold,) = sheet.search_for("Cut. A4 sheet 100 of 100"), sheet.search_for(f"Booklet {booklet}, sheet 10 of 10")
                 mark = next(d["rect"] for d in sheet.get_drawings() if d["fill"] == (0, 0, 0))
                 self.assertAlmostEqual((cut.y0 + cut.y1) / 2, A4_W / 2, delta=1.5)

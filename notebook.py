@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 import pymupdf
 
-from a5print import MM, POCKET, BookPages, cell
+from a5print import MM, BookPages, cell, pieces
 from theme import rgb
 
 # name, usual spacing in mm (None: not used), what the spacing measures, description
@@ -201,7 +201,7 @@ def draw_title(doc, size, o):
     left, right = wide * .2, wide * .8
     for i, text in enumerate(("Name", "Subject", "From", "To")):
         y = high * (.62 + .065 * i)
-        page.insert_text((left, y), text, fontname="helv", fontsize=8, color=(.4, .45, .47))
+        page.insert_text((left, y), text, fontname="helv", fontsize=min(8, wide * .03), color=(.4, .45, .47))
         stroke(page, [((left + wide * .13, y + 1), (right, y + 1))], COLOURS[o.colour], .6)
 
 
@@ -219,7 +219,7 @@ class NotebookPages(BookPages):
 
 
 def page_count(o):
-    return o.sheets * (8 if o.layout == POCKET else 4)
+    return o.sheets * 4 * pieces(o.layout)
 
 
 def make(o):

@@ -3,7 +3,7 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
-from a5print import POCKET, sides
+from a5print import POCKET, TINY, sides
 
 DESK, PAPER, EDGE, INK, LINES, CUT = "#e9eeef", "#ffffff", "#8f999f", "#264653", "#c9d0d4", "#c4574a"
 WIDTH, HEIGHT = 640, 330  # drawing units; scaled to the real canvas
@@ -12,7 +12,7 @@ MID, TOP = WIDTH / 2, (HEIGHT - H) / 2
 LEFT, RIGHT = 175, 465    # centres of the two sheets while they lie side by side
 FRAME = 25                # milliseconds
 TITLES = {"spread": "Side by side", "booklet": "Fold into a book", "cut": "Cut in half",
-          POCKET: "Pocket book (A6)", "bind": "Binding booklets"}
+          POCKET: "Pocket book (A6)", TINY: "Tiny (A7)", "bind": "Binding booklets"}
 
 
 def ease(t):
@@ -87,20 +87,21 @@ class Stage:
         self.canvas.create_line(self.at((x0, y0), (x1, y1)), fill=CUT, width=2, dash=(6, 4))
 
 
-def book_scenes(stage, caption):
-    """Turn the pages of the finished 8-page book, which starts closed on the right of MID."""
+def book_scenes(stage, caption, leaves=4):
+    """Turn the pages of the finished book, which starts closed on the right of MID."""
     def reading(done, t):
-        for i in range(3, done, -1):
+        for i in range(leaves - 1, done, -1):
             stage.leaf(MID, i * 2, i * 2 + 1)
         for i in range(done):
             stage.leaf(MID, i * 2, i * 2 + 1, 1)
-        if done < 4:
+        if done < leaves:
             stage.leaf(MID, done * 2, done * 2 + 1, ease(t))
     scenes = []
-    for leaf in range(4):
-        scenes += [(0.7, caption, lambda t, leaf=leaf: reading(leaf, 0)),
-                   (0.7, caption, lambda t, leaf=leaf: reading(leaf, t))]
-    return scenes + [(1.6, caption, lambda t: reading(4, 0))]
+    pause = 2.8 / leaves
+    for leaf in range(leaves):
+        scenes += [(pause, caption, lambda t, leaf=leaf: reading(leaf, 0)),
+                   (max(.5, pause), caption, lambda t, leaf=leaf: reading(leaf, t))]
+    return scenes + [(1.6, caption, lambda t: reading(leaves, 0))]
 
 
 def fold_half(stage, front, back, t):
@@ -147,6 +148,63 @@ def pocket_scenes(stage):
             (1.3, fold, lambda t: fold_half(stage, upper[0], lower[1], t)),
             (0.6, fold, lambda t: fold_half(stage, upper[0], lower[1], 1)),
             *book_scenes(stage, "A small book, with every page in order.")]
+
+
+def tiny_scenes(stage):
+    """One landscape A4 sheet holds a 16-page notebook as four pieces."""
+    front, back = sides(16, TINY)
+    high = HEIGHT / 2 - H
+    spots = [(-1, high), (1, high), (-1, HEIGHT / 2), (1, HEIGHT / 2)]  # side and height of each piece
+    fronts = [front[i:i + 2] for i in (0, 2, 4, 6)]
+    backs = [back[i:i + 2] for i in (2, 0, 6, 4)]  # behind the piece at the same place
+
+    def whole(turn=0.0, drop=0.0):
+        angle = turn * math.pi
+        wide, lift, side = W * abs(math.cos(angle)), 7 * math.sin(angle), front if turn < 0.5 else back
+        for i, number in enumerate(side):
+            column, row = i % 4 - 2, i // 4
+            stage.page(MID + column * wide, MID + (column + 1) * wide, (high, HEIGHT / 2)[row] - drop, number,
+                       -column * lift, -(column + 1) * lift, ((1, 0), (0, 1))[row])
+
+    def piece(i, x, y):
+        stage.sheet(x, (fronts[i], backs[i]), 0, y)
+
+    def cut_down(t):
+        whole()
+        stage.cut_line(MID, 12, MID, 12 + (HEIGHT - 24) * t)
+
+    def first_pile(gap, t=0.0):
+        """The left half moves over and ends on top of the right half."""
+        for i in (1, 3, 0, 2):
+            side, y = spots[i]
+            piece(i, mix(MID + side * (W + gap), MID, t), y)
+
+    def cut_across(t):
+        first_pile(0, 1)
+        stage.cut_line(MID - W - 16, HEIGHT / 2, MID - W - 16 + (2 * W + 32) * t, HEIGHT / 2)
+
+    def second_pile(gap, t=0.0):
+        piece(2, MID, mix(HEIGHT / 2 + gap, TOP, t))
+        piece(0, MID, mix(high - gap, TOP, t))
+
+    print_front = "One sheet makes a 16-page notebook. This is the front."
+    print_back = "The printer turns the sheet over and prints the back."
+    down = "Cut down the middle. With more sheets, cut the whole stack."
+    left = "Put the left half on the right half."
+    across = "Cut across the middle."
+    top = "Put the top half on the bottom half."
+    fold = "Turn the pile over and fold it in half."
+    outer, inner = (fronts[0], backs[0]), (fronts[3], backs[3])
+    return [(0.7, print_front, lambda t: whole(0, (1 - ease(t)) * HEIGHT)), (1.8, print_front, lambda t: whole()),
+            (1.0, print_back, lambda t: whole(ease(t))), (1.8, print_back, lambda t: whole(1)),
+            (0.9, down, lambda t: whole(1 - ease(t))), (1.2, down, cut_down), (0.5, down, lambda t: first_pile(12 * ease(t))),
+            (1.1, left, lambda t: first_pile(12, t)), (0.6, left, lambda t: first_pile(0, 1)),
+            (1.1, across, cut_across), (0.5, across, lambda t: second_pile(12 * ease(t))),
+            (1.1, top, lambda t: second_pile(12, t)), (0.6, top, lambda t: second_pile(0, 1)),
+            (0.9, fold, lambda t: stage.sheet(MID, (outer[0], inner[1]), ease(t))),
+            (1.3, fold, lambda t: fold_half(stage, outer[0], inner[1], t)),
+            (0.6, fold, lambda t: fold_half(stage, outer[0], inner[1], 1)),
+            *book_scenes(stage, "A tiny notebook, with every page in order.", 8)]
 
 
 def binding_scenes(stage):
@@ -204,6 +262,8 @@ def build(stage, layout):
     """The animation as a list of (seconds, caption, draw(t from 0 to 1))."""
     if layout == POCKET:
         return pocket_scenes(stage)
+    if layout == TINY:
+        return tiny_scenes(stage)
     if layout == "bind":
         return binding_scenes(stage)
     order = sides(8, layout)
@@ -277,8 +337,10 @@ def build(stage, layout):
 
 
 class LayoutGuide(tk.Toplevel):
-    def __init__(self, parent, layout, choose, px, advice):
+    def __init__(self, parent, layout, choose, px, advice, tiny=False):
+        """tiny: also show the layout that is only for notebooks."""
         super().__init__(parent)
+        self.tiny = tiny
         self.withdraw()
         self.title("How the layouts work")
         self.transient(parent)
@@ -289,6 +351,8 @@ class LayoutGuide(tk.Toplevel):
         top = ttk.Frame(self, padding=(px(14), px(12), px(14), px(8)))
         top.pack(fill="x")
         for key, title in TITLES.items():
+            if key == TINY and not tiny:
+                continue
             ttk.Radiobutton(top, text=title, value=key, variable=self.layout, style="Toolbutton",
                             command=self.restart).pack(side="left", padx=(0, px(4)), ipadx=px(6), ipady=px(3))
         foot = ttk.Frame(self, padding=(px(14), px(10), px(14), px(12)))

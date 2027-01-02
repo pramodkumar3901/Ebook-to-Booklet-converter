@@ -21,7 +21,7 @@ def source(path, count):
         doc.save(path)
 
 
-def words(page):
+def words(page, apart=325):
     """Book page number -> (centre of the number, centre of the nearest 'low')."""
     centre = lambda w: ((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
     found = page.get_text("words")
@@ -30,7 +30,7 @@ def words(page):
     for w in found:
         if w[4].isdigit():
             c = centre(w)
-            result[int(w[4])] = c, min(lows, key=lambda l: abs(((l[0] - c[0]) ** 2 + (l[1] - c[1]) ** 2) ** .5 - 325))
+            result[int(w[4])] = c, min(lows, key=lambda l: abs(((l[0] - c[0]) ** 2 + (l[1] - c[1]) ** 2) ** .5 - apart))
     return result
 
 
@@ -44,7 +44,7 @@ def print_by_hand(count, layout, reverses, upside_down, group=8, answers=None):
                 pass
         with pymupdf.open(Path(tmp, "out fronts.pdf")) as f, pymupdf.open(Path(tmp, "out backs.pdf")) as b:
             assert len(f) == len(b) and all(abs(p.rect.width - WIDTH) < .01 for d in (f, b) for p in d)
-            fronts, backs = [words(p) for p in f], [words(p) for p in b]
+            fronts, backs = [[words(p, 230 if layout == "tiny" else 325) for p in d] for d in (f, b)]
         if reverses:  # this printer takes the last sheet of the stack first
             backs.reverse()
         through = (lambda p: (p[0], HEIGHT - p[1])) if upside_down else (lambda p: (WIDTH - p[0], p[1]))
@@ -68,17 +68,18 @@ def well_paired(sheets):
 
 class ByHand(unittest.TestCase):
     def test_every_kind_of_printer_and_folding_layout(self):
-        for layout in ("booklet", "pocket", "cut"):
+        for layout in ("booklet", "pocket", "cut", "tiny"):
             for reverses in (False, True):
                 for upside_down in (False, True):
-                    sheets = print_by_hand(56, layout, reverses, upside_down)
-                    self.assertEqual(sorted(n for s in sheets for side in s for n in side), list(range(1, 57)))
+                    sheets = print_by_hand(64 if layout == "tiny" else 56, layout, reverses, upside_down)
+                    self.assertEqual(sorted(n for s in sheets for side in s for n in side), list(range(1, 65 if layout == "tiny" else 57)))
                     self.assertTrue(well_paired(sheets), (layout, reverses, upside_down))
 
     def test_wrong_answers_are_noticed(self):
         for wrong in ((True, False), (False, True)):  # so the check above really checks something
             self.assertFalse(well_paired(print_by_hand(56, "booklet", False, False, answers=wrong)))
             self.assertFalse(well_paired(print_by_hand(56, "pocket", False, False, answers=wrong)))
+            self.assertFalse(well_paired(print_by_hand(64, "tiny", False, False, answers=wrong)))
 
     def test_side_by_side(self):
         for reverses in (False, True):

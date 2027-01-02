@@ -15,7 +15,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import pymupdf
 
-from a5print import (BookPages, FONTS, MM, POCKET, SPACINGS, Conversion, ConvertError, TextOptions, booklet_places, booklet_sizes, cell, draw_side, find_calibre, flip_advice,
+from a5print import (BookPages, FONTS, MM, POCKET, SPACINGS, TINY, Conversion, ConvertError, TextOptions, booklet_places, booklet_sizes, cell, grid, pieces, draw_side, find_calibre, flip_advice,
                      impose_steps, open_converted, open_pages, output_name, paper, print_marks, print_setup, sheets_needed, sides)
 from by_hand import ADVICE, names, save_steps
 from by_hand_dialogs import PrinterDialog
@@ -37,10 +37,12 @@ LAYOUTS = {
     "booklet": ("Fold into a book", "Staple and fold small booklets, then bind them"),
     "cut": ("Cut in half", "Cut the stack, left pile goes on the right pile"),
     POCKET: ("Pocket book (A6)", "Cut the stack across, then fold it. 8 pages per sheet"),
+    TINY: ("Tiny notebook (A7)", "Cut the stack twice, then fold it. 16 pages per sheet"),
 }
 
 
-TILE_NAMES = {"spread": "Side by side", "booklet": "Fold", "cut": "Cut in half", POCKET: "Pocket A6"}
+A5_LAYOUTS = ("booklet", "spread")  # share one button; a switch chooses between them
+TILE_NAMES = {"booklet": "A5 book", "cut": "Cut in half", POCKET: "Pocket A6", TINY: "Tiny A7"}
 OWN_FONT = "Book's own"
 SPACING_NAMES = {"book": "Book's own", "tight": "Tight", "medium": "Medium", "roomy": "Roomy"}
 
@@ -80,6 +82,7 @@ NOTEBOOK = Path.home() / "Documents" / "Notebook"  # stands for the book while a
 HINTS = {
     "group": "5 to 10 sheets is easiest to staple and fold.",
     "gutter": "Moves the text away from the fold, so it stays easy to read.",
+    "fold": "On: booklets to staple and fold. Off: pages simply side by side, 1 and 2 on the front, 3 and 4 on the back.",
     "one_booklet": "Folds everything as one booklet, with no gluing. Best up to about 10 sheets.",
     "lines": "Prints dotted lines that show where to cut and fold.",
     "marks": "Prints a mark and a number on the outside of each booklet's fold, so you can stack them in order.",
@@ -110,7 +113,9 @@ Fold into a book: keep the sheets in order and take one booklet at a time. Stapl
 
 Cut in half: cut the whole stack down the middle, then put the left pile on top of the right pile.
 
-Pocket book: cut the whole stack across the middle, put the top pile on the bottom pile, then fold it like a book."""
+Pocket book: cut the whole stack across the middle, put the top pile on the bottom pile, then fold it like a book.
+
+Tiny notebook: cut the whole stack down the middle and put the left pile on the right pile. Then cut across, put the top pile on the bottom pile, and fold it like a book."""
 
 
 BINDING = """A thick stack cannot be folded or stapled, so a long book is printed as several small booklets.
@@ -146,7 +151,7 @@ def clean_print(values):
     for name, allowed in (("spacing", SPACINGS), ("font", ("", *FONTS))):
         if settings[name] not in allowed:
             settings[name] = DEFAULT_PRINT[name]
-    if settings["layout"] not in LAYOUTS:
+    if settings["layout"] not in LAYOUTS or settings["layout"] == TINY:
         settings["layout"] = DEFAULT_PRINT["layout"]
     settings["font_size"] = min(SIZES, key=lambda s: abs(s - settings["font_size"]))
     settings["margin"] = min(25, max(5, int(settings["margin"])))
@@ -197,6 +202,7 @@ class App:
         self.cover_of = None
         self.tmp = Path(tempfile.mkdtemp(prefix="a5print-"))
         self.cache = {}  # conversion key -> open document with the book pages
+        self.book_layout = None  # for books, while a notebook has its own
         self.boxes, self.scales = {}, {}  # of PDFs: what is printed where; conversion key -> (scale, scale without trimming)
         self.events = queue.Queue()
         self.book = self.pages = self.pages_key = self.job = None
@@ -251,7 +257,7 @@ class App:
             "page_numbers": tk.BooleanVar(), "cover": tk.BooleanVar(), "marks": tk.BooleanVar(), "hyphenate": tk.BooleanVar(),
             "one_booklet": tk.BooleanVar(), "lines": tk.BooleanVar(), "run_on": tk.BooleanVar(), "small_pictures": tk.BooleanVar(), "trim_pdf": tk.BooleanVar(),
         }
-        self.preset = tk.StringVar()
+        self.preset, self.fold = tk.StringVar(), tk.BooleanVar()
         self.view = tk.StringVar(value="sheets")
         for name, var in self.vars.items():
             var.trace_add("write", lambda *_, name=name: self.setting_changed(name))
@@ -335,17 +341,17 @@ class App:
     def tile_picture(self, layout):
         """A small sheet that shows where to fold (blue) and cut (red)."""
         p, tall = self.px, layout == POCKET
+        columns, rows = (2 * n for n in grid(layout)) if layout == TINY else (2, 2 if tall else 1)
         w, h = p(58), p(38)
 
         def paint(page):
             sw, sh = (p(27), p(37)) if tall else (p(48), p(34))
             x, y = (w - sw) / 2, (h - sh) / 2
             page.draw_rect((x + .5, y + .5, x + sw - .5, y + sh - .5), color=rgb("#8c989d"), fill=(1, 1, 1), width=p(1), radius=0.05)
-            columns, rows = 2, 2 if tall else 1
             for c in range(columns):
                 for r in range(rows):
                     cw, ch = sw / columns, sh / rows
-                    lines = 3 if tall else 5
+                    lines = 3 if rows > 1 else 5
                     for i in range(lines):
                         ly = y + r * ch + ch * (i + 1.2) / (lines + 1.4)
                         end = 0.55 if i == lines - 1 else 0.8
@@ -354,8 +360,11 @@ class App:
             if layout == "spread":
                 page.draw_line((middle, y + p(1)), (middle, y + sh - p(1)), color=rgb("#dfe3e4"), width=p(1))
             else:
-                page.draw_line((middle, y - p(1)), (middle, y + sh + p(1)), color=rgb(CUT if layout == "cut" else FOLD), width=p(1.6), dashes=f"[{p(3)} {p(2)}] 0")
-            if tall:
+                page.draw_line((middle, y - p(1)), (middle, y + sh + p(1)), color=rgb(CUT if layout in ("cut", TINY) else FOLD), width=p(1.6), dashes=f"[{p(3)} {p(2)}] 0")
+            if layout == TINY:
+                for x0 in (x + sw / 4, x + sw * 3 / 4):
+                    page.draw_line((x0, y - p(1)), (x0, y + sh + p(1)), color=rgb(FOLD), width=p(1.6), dashes=f"[{p(3)} {p(2)}] 0")
+            if rows > 1:
                 page.draw_line((x - p(4), y + sh / 2), (x + sw + p(4), y + sh / 2), color=rgb(CUT), width=p(1.6), dashes=f"[{p(3)} {p(2)}] 0")
         return self.theme.picture(w, h, paint)
 
@@ -436,7 +445,7 @@ class App:
             nonlocal row
             boxes = []
             for i, (name, text) in enumerate(names):
-                boxes.append(ttk.Checkbutton(side, text=text, variable=self.vars[name]))
+                boxes.append(ttk.Checkbutton(side, text=text, variable=self.fold if name == "fold" else self.vars[name]))
                 if name in HINTS:
                     Hint(theme, boxes[-1], HINTS[name])
                 boxes[-1].grid(row=row + i // 2, column=i % 2, sticky="w", pady=(p(6), 0), padx=(p(6) if i % 2 else 0, 0))
@@ -465,20 +474,23 @@ class App:
         self.for_books = [w for w in side.winfo_children() if w not in above]  # hidden while a notebook is made
         head("Layout", "See how they work", self.show_guide, hint=lambda: self.layout_hint(self.settings["layout"]))
         tiles = add(ttk.Frame(side), 4)
-        tiles.columnconfigure((0, 1, 2, 3), weight=1, uniform="tile")
+        tiles.columnconfigure((0, 1, 2), weight=1, uniform="tile")
         self.tiles = {}
         for column, (key, name) in enumerate(TILE_NAMES.items()):
             self.tiles[key] = ttk.Radiobutton(tiles, text=name, image=self.tile_picture(key), compound="top", value=key,
                                               variable=self.vars["layout"], style="Tile.TRadiobutton")
-            Hint(theme, self.tiles[key], lambda key=key: self.layout_hint(key))
-            self.tiles[key].grid(row=0, column=column, sticky="nsew", padx=(0 if not column else p(3), 0 if column == 3 else p(3)))
+            Hint(theme, self.tiles[key], lambda key=key: self.layout_hint(self.a5_layout if key in A5_LAYOUTS else key))
+            self.tiles[key].grid(row=0, column=column, sticky="nsew")
+        self.a5_layout, self.a5_pictures = "booklet", {layout: self.tile_picture(layout) for layout in A5_LAYOUTS}
+        self.tile_row = tiles
         self.layout_note = add(ttk.Label(side, style="Note.TLabel", wraplength=wrap), 7)
         group, gutter = pair(("Sheets per booklet", lambda box: ttk.Spinbox(box, from_=1, to=50, width=4, justify="center", textvariable=self.vars["group"])),
                              ("Extra space at fold (mm)", lambda box: ttk.Spinbox(box, from_=0, to=10, width=4, justify="center", textvariable=self.vars["gutter"])))
-        one, self.lines_box, self.marks_box = checks(("one_booklet", "One booklet"), ("lines", "Cut and fold lines"), ("marks", "Spine numbers"))
+        self.fold_box, one, self.lines_box, self.marks_box = checks(("fold", "Fold into booklets"), ("one_booklet", "One booklet"), ("lines", "Cut and fold lines"), ("marks", "Spine numbers"))
         for (label, field), name in ((group, "group"), (gutter, "gutter")):
             for widget in (label, field):
                 Hint(theme, widget, HINTS[name])
+        self.fold_box.config(command=lambda: self.vars["layout"].set("booklet" if self.fold.get() else "spread"))
         self.group_row, self.gutter_row = (*group, one), gutter
 
         above = set(side.winfo_children())
@@ -756,6 +768,7 @@ class App:
 
     def settings_updated(self, text):
         if self.is_notebook():
+            self.notebook["layout"] = self.settings["layout"]
             self.convert()  # takes no time
         elif text:
             if self.job and self.job_key != self.key():
@@ -771,7 +784,7 @@ class App:
         self.settings_updated(text=True)
 
     def save_config(self):
-        kept = self.settings if self.prefs["remember"] else load_config()[0]
+        kept = {**self.settings, "layout": self.book_layout or self.settings["layout"]} if self.prefs["remember"] else load_config()[0]
         try:
             CONFIG.parent.mkdir(parents=True, exist_ok=True)
             CONFIG.write_text(json.dumps({"print": kept, "prefs": self.prefs, "recent": self.recent,
@@ -782,11 +795,17 @@ class App:
             messagebox.showwarning(APP, f"Your settings could not be saved.\n\n{error}", parent=self.root)
 
     def show_guide(self):
-        if self.guide and self.guide.winfo_exists():
+        if self.guide and self.guide.winfo_exists() and self.guide.tiny == self.is_notebook():
             self.guide.lift()
             self.guide.focus_set()
         else:
-            self.guide = LayoutGuide(self.root, self.settings["layout"], self.vars["layout"].set, self.px, self.advice)
+            if self.guide and self.guide.winfo_exists():
+                self.guide.destroy()
+            self.guide = LayoutGuide(self.root, self.settings["layout"], self.choose_layout, self.px, self.advice, tiny=self.is_notebook())
+
+    def choose_layout(self, layout):
+        if layout != TINY or self.is_notebook():  # a book may have been opened since
+            self.vars["layout"].set(layout)
 
     def preferences(self):
         box = tk.Toplevel(self.root)
@@ -875,6 +894,9 @@ class App:
             messagebox.showerror(APP, f"This book is no longer there:\n{path}", parent=self.root)
             return
         self.stop_job()
+        if self.book_layout:
+            self.settings["layout"], self.book_layout = self.book_layout, None
+            self.show_settings()
         self.book, self.pages, self.pages_key, self.peek = path, None, None, None
         self.position, self.pending_save, self.backs = 0, None, None
         self.removed = list(self.all_removed.get(str(path), ()))
@@ -889,6 +911,9 @@ class App:
         self.book, self.pages, self.pages_key, self.peek = NOTEBOOK, None, None, None
         self.position, self.pending_save, self.backs = 0, None, None
         self.removed, self.sections, self.kept = [], [], []
+        if not self.book_layout:
+            self.book_layout, self.settings["layout"] = self.settings["layout"], self.notebook["layout"]
+            self.show_settings()
         self.convert()
         self.canvas.focus_set()
 
@@ -915,7 +940,7 @@ class App:
             s = settings or self.settings
             return (self.book, paper(s["layout"]), s["margin"]) if s["trim_pdf"] else self.book
         if self.is_notebook():
-            return self.book, Options(**self.notebook, layout=self.settings["layout"])
+            return self.book, Options(**{**self.notebook, "layout": self.settings["layout"]})
         s = settings or self.settings
         return self.book, TextOptions(s["font_size"], s["margin"], s["spacing"], s["page_numbers"], s["cover"], s["hyphenate"],
                                       paper(s["layout"]), s["font"], (), suggested(self.sections),
@@ -1148,11 +1173,13 @@ class App:
         sheets = self.view.get() == "sheets"
         layout = self.settings["layout"]
         size = cell(layout)
-        paper_w, paper_h = size[0] * 2, size[1] * (len(shown[0]) // 2)
+        columns = 4 if len(shown[0]) == 8 else 2
+        rows = len(shown[0]) // columns
+        paper_w, paper_h = size[0] * columns, size[1] * rows
         across = len(shown) if paper_h > paper_w else 1  # portrait sheets go beside each other
         down = len(shown) // across
         pad, head = p(26), p(24) if sheets else 0
-        folds = sheets and layout in ("booklet", POCKET)
+        folds = sheets and layout in ("booklet", POCKET, TINY)
         above = p(26) if folds else 0
         group = self.group()
         fit = min(((width - pad) / across - pad) / paper_w, ((height - pad - above) / down - pad - head) / paper_h)
@@ -1168,14 +1195,16 @@ class App:
             places = booklet_places(len(self.pages), layout, group)[self.position * 2]
             names = [f"booklet {b} of {of}, {'half-sheet' if layout == POCKET else 'sheet'} {n} of {size}" for b, of, n, size in places]
             text = f"Top: {names[0]}.  Bottom: {names[1]}." if layout == POCKET else names[0].capitalize()
+            if layout == TINY:
+                text = "Booklet and sheet:  " + ",  ".join(f"{where} {b}-{n}" for where, (b, _, n, _) in zip(("top left", "top right", "bottom left", "bottom right"), places))
             canvas.create_text(x, y - above / 2 - p(4), anchor="w", text=text, fill=ON_DESK, font=(self.theme.strong_font, 10))
         gutter = self.settings["gutter"] if layout != "spread" else 0
         last = len(self.pages)
         for n, pair in enumerate(shown):
             if sheets:
-                rows = [" and ".join("blank" if i is None else str(i + 1) for i in pair[r:r + 2])
+                pairs = [" and ".join("blank" if i is None else str(i + 1) for i in pair[r:r + 2])
                         for r in range(0, len(pair), 2)]
-                names = "blank" if not any(i is not None for i in pair) else "pages " + ", then ".join(rows)
+                names = "blank" if not any(i is not None for i in pair) else "pages " + ", then ".join(pairs)
                 canvas.create_text(x, y + head / 2 - p(3), anchor="w", fill=ON_DESK_MUTED, font=(self.theme.text_font, 9),
                                    text=f"{'Back' if n else 'Front'}: {names}")
             y += head
@@ -1190,8 +1219,8 @@ class App:
             canvas.create_image(x, y, image=image, anchor="nw")
             for slot, number in enumerate(pair):
                 if number is not None:
-                    a, b = x + slot % 2 * w / 2, y + slot // 2 * size[1] * scale
-                    self.slots.append((a, b, a + w / 2, b + size[1] * scale, number))
+                    a, b = x + slot % columns * w / columns, y + slot // columns * size[1] * scale
+                    self.slots.append((a, b, a + w / columns, b + size[1] * scale, number))
             if left > x:
                 canvas.create_rectangle(x - 1, y - 1, left - p(7), y + h + 2, fill=DESK, outline=DESK)
                 canvas.create_rectangle(left - p(7), y, left, y + h, fill=blend(DESK, "#0f171b", .4), outline="")
@@ -1201,11 +1230,13 @@ class App:
             middle = x + w / 2
             if sheets and layout != "spread":
                 label = 32 * MM * scale if self.settings["lines"] else 0  # leave the printed numbers visible
-                for top in (y, y + h / 2) if layout == POCKET else (y,):
-                    canvas.create_line(middle, top + label, middle, top + h / len(shown[0]) * 2, fill=CUT if layout == "cut" else FOLD,
-                                       width=2, dash=(6, 4))
-                if layout == POCKET:
+                for top in (y, y + h / 2)[:rows]:
+                    for fold in (x + w / 4, x + w * 3 / 4) if layout == TINY else (middle,):
+                        canvas.create_line(fold, top + label, fold, top + h / rows, fill=CUT if layout == "cut" else FOLD, width=2, dash=(6, 4))
+                if rows > 1:
                     canvas.create_line(x + label, y + h / 2, x + w, y + h / 2, fill=CUT, width=2, dash=(6, 4))
+                if layout == TINY:
+                    canvas.create_line(middle, y + label, middle, y + h, fill=CUT, width=2, dash=(6, 4))
             elif left < middle < right:
                 canvas.create_line(middle, y, middle, y + h, fill="#d5dadc")
             if across > 1:
@@ -1467,8 +1498,7 @@ class App:
     def booklet_size(self):
         """Sheets in the thickest booklet of the open book, or the setting while there is no preview."""
         if self.settings["one_booklet"]:
-            half = 2 if self.settings["layout"] == POCKET else 1
-            return sheets_needed(len(self.pages), self.settings["layout"]) * half if self.is_current() else 0
+            return sheets_needed(len(self.pages), self.settings["layout"]) * pieces(self.settings["layout"]) if self.is_current() else 0
         return self.settings["group"]
 
     def by_hand(self):
@@ -1529,13 +1559,24 @@ class App:
         self.book_label.config(text=self.short(self.book.stem, 64) if self.book else "No book open yet")
         self.show_cover()
         self.root.title(f"{self.book.stem} - {APP}" if self.book else APP)
-        folds = s["layout"] in ("booklet", POCKET)
+        folds = s["layout"] in ("booklet", POCKET, TINY)
+        self.tiles[TINY].grid() if self.is_notebook() else self.tiles[TINY].grid_remove()
+        self.tile_row.columnconfigure(3, weight=int(self.is_notebook()), uniform="tile" if self.is_notebook() else "")
+        tiles, gap = [t for key, t in self.tiles.items() if key != TINY or self.is_notebook()], self.px(6)
+        for i, tile in enumerate(tiles):  # shared out so that all get the same width
+            tile.grid(padx=(gap * i // len(tiles), gap - gap * (i + 1) // len(tiles)))
+        if s["layout"] in A5_LAYOUTS:
+            self.a5_layout = s["layout"]
+            self.tiles["booklet"].config(value=self.a5_layout, image=self.a5_pictures[self.a5_layout])
+        self.fold.set(folds)
+        self.fold_box.state(["!disabled" if s["layout"] in A5_LAYOUTS else "disabled"])
+        part_of = {POCKET: "half-sheet", TINY: "quarter-sheet"}.get(s["layout"], "sheet")
         thick = folds and self.booklet_size() > 15  # a warning, so not hidden in a hint
         self.layout_note.config(text="Thick booklets are hard to staple and fold. 5 to 10 sheets works best." if thick else "")
         self.layout_note.grid() if thick else self.layout_note.grid_remove()
         self.marks_box.state(["!disabled" if folds else "disabled"])
         self.lines_box.state(["disabled" if s["layout"] == "spread" else "!disabled"])
-        self.group_row[0].config(text="Half-sheets per booklet" if s["layout"] == POCKET else "Sheets per booklet")
+        self.group_row[0].config(text=f"{part_of.capitalize()}s per booklet")
         for widget in self.group_row:
             widget.state(["!disabled" if folds else "disabled"])
         if s["one_booklet"]:
@@ -1557,10 +1598,9 @@ class App:
             self.count_label.config(text=f"{sheets} sheet{'s' * (sheets != 1)} of A4")
             note = f"{count} {paper(s['layout']).upper()} page{'s' * (count != 1)}"
             if folds:
-                sizes = booklet_sizes(sheets * (2 if s["layout"] == POCKET else 1), self.group())
+                sizes = booklet_sizes(sheets * pieces(s["layout"]), self.group())
                 each = f"{sizes[-1]} or {sizes[0]}" if sizes[0] != sizes[-1] else f"{sizes[0]}"
-                what = "half-sheet" if s["layout"] == POCKET else "sheet"
-                note += f", {len(sizes)} booklet{'s' * (len(sizes) != 1)} of {each} {what}{'s' * (sizes[0] != 1)}"
+                note += f", {len(sizes)} booklet{'s' * (len(sizes) != 1)} of {each} {part_of}{'s' * (sizes[0] != 1)}"
             out = 0 if self.is_notebook() else len(self.pages.doc) - count
             if out:
                 note += f". {out} left out"
@@ -1592,7 +1632,7 @@ class App:
             self.backs_button.pack(side="right")
         self.save_button.config(text="Save 2 PDFs" if self.by_hand() else "Save PDF")
         shown = self.is_current() and s["layout"] != "spread" and self.view.get() == "sheets" and not busy and self.peek is None
-        for part, wanted in zip(self.legend_parts, (s["layout"] in ("cut", POCKET), folds)):
+        for part, wanted in zip(self.legend_parts, (s["layout"] in ("cut", POCKET, TINY), folds)):
             part.pack_forget()
             if wanted:
                 part.pack(side="left")
